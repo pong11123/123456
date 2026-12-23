@@ -17,6 +17,7 @@ import {
   auth,
   consumeRedirectSignIn,
   formatAuthError,
+  isAuthorizedOwnerEmail,
   signInWithGoogle,
   signOutUser,
 } from './lib/firebase';
@@ -131,9 +132,18 @@ function WorkspaceApp() {
       if (msg) setAuthError(msg);
     });
     const unsub = onAuthStateChanged(auth, async (u) => {
+      if (u && !isAuthorizedOwnerEmail(u.email, u.emailVerified)) {
+        await signOutUser();
+        setUser(null);
+        setProfile(null);
+        setAuthError('บัญชีนี้ไม่ได้รับอนุญาตให้เข้าใช้งานระบบควบคุมไฟบ้านนี้ (จำกัดสิทธิ์เฉพาะเจ้าของบัญชีที่อนุญาตเท่านั้น)');
+        setAuthReady(true);
+        return;
+      }
       setUser(u);
       setAuthReady(true);
       if (u) {
+        setAuthError(null);
         try {
           const prof = await ensureUserProfile(u);
           setProfile(prof);

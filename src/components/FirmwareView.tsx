@@ -16,6 +16,7 @@ import {
 import { Device, PinChannel, ScheduleRule } from '../types';
 import {
   generateEsp8266Firmware,
+  generateStrongApPassword,
   GITHUB_WORKFLOW_YAML,
   GIT_COMMANDS_SNIPPET,
   APK_WORKFLOW_YAML,
@@ -92,23 +93,37 @@ export function FirmwareView({
   const [refreshToken, setRefreshToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [tokenMessage, setTokenMessage] = useState<string | null>(null);
+  const [setupApPassword, setSetupApPassword] = useState<string>(() =>
+    generateStrongApPassword(12)
+  );
+  const [showApPass, setShowApPass] = useState(false);
 
   const firmwareCode = useMemo(
     () =>
       generateEsp8266Firmware(device, pins, schedules, {
         refreshToken,
         dhtPinKey: dhtPinDraft,
+        setupApPassword,
       }),
-    [device, pins, schedules, refreshToken, dhtPinDraft]
+    [device, pins, schedules, refreshToken, dhtPinDraft, setupApPassword]
   );
 
   const previewCode = useMemo(() => {
-    if (!refreshToken || showToken) return firmwareCode;
-    return firmwareCode.replace(
-      `const char* FIREBASE_REFRESH_TOKEN = "${refreshToken.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}";`,
-      'const char* FIREBASE_REFRESH_TOKEN = "••••••••••••••••••••••••"; // ซ่อนอยู่ (คัดลอก/ดาวน์โหลดจะใส่ค่าจริงให้อัตโนมัติ)'
-    );
-  }, [firmwareCode, refreshToken, showToken]);
+    let out = firmwareCode;
+    if (refreshToken && !showToken) {
+      out = out.replace(
+        `const char* FIREBASE_REFRESH_TOKEN = "${refreshToken.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}";`,
+        'const char* FIREBASE_REFRESH_TOKEN = "••••••••••••••••••••••••"; // ซ่อนอยู่ (คัดลอก/ดาวน์โหลดจะใส่ค่าจริงให้อัตโนมัติ)'
+      );
+    }
+    if (!showApPass) {
+      out = out.replace(
+        `const char* SETUP_AP_PASSWORD     = "${setupApPassword}";`,
+        'const char* SETUP_AP_PASSWORD     = "••••••••••••"; // ซ่อนอยู่ (คัดลอก/ดาวน์โหลดจะใส่ค่าจริงให้อัตโนมัติ)'
+      );
+    }
+    return out;
+  }, [firmwareCode, refreshToken, showToken, setupApPassword, showApPass]);
 
   const handleLoadRefreshToken = () => {
     const token = auth.currentUser?.refreshToken || '';
@@ -423,14 +438,40 @@ export function FirmwareView({
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-600 leading-relaxed">
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <p className="font-semibold text-slate-900">1. ตั้งค่า Wi-Fi ครั้งแรกผ่านมือถือ</p>
               <p>
                 ไม่ต้องแก้ชื่อ Wi-Fi ในโค้ดก็ได้ หลังอัปโหลดบอร์ดจะปล่อยสัญญาณ{' '}
-                <code className="font-mono text-slate-900">LumiNode-Setup-XXXX</code> (รหัส{' '}
-                <code className="font-mono text-slate-900">12345678</code>) เปิด{' '}
+                <code className="font-mono text-slate-900">LumiNode-Setup-XXXX</code> เปิด{' '}
                 <code className="font-mono text-slate-900">http://192.168.4.1</code> เพื่อเลือก Wi-Fi ได้เลย
               </p>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[11px] text-slate-500">รหัส AP สุ่มเฉพาะไฟล์นี้:</span>
+                <code className="font-mono text-[11px] font-semibold text-slate-900 px-1.5 py-0.5 bg-slate-100 rounded">
+                  {showApPass ? setupApPassword : '••••••••••••'}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => setShowApPass((v) => !v)}
+                  className="text-[11px] text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                >
+                  {showApPass ? 'ซ่อน' : 'ดู'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyText(setupApPassword, 'ap-pass')}
+                  className="text-[11px] text-slate-600 hover:text-slate-900 underline cursor-pointer"
+                >
+                  {copiedId === 'ap-pass' ? 'คัดลอกแล้ว' : 'คัดลอก'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSetupApPassword(generateStrongApPassword(12))}
+                  className="text-[11px] text-amber-700 hover:text-amber-800 underline cursor-pointer"
+                >
+                  สุ่มใหม่
+                </button>
+              </div>
             </div>
             <div className="space-y-1">
               <p className="font-semibold text-slate-900">2. ย้ายบอร์ดไปบ้าน/ที่อื่น</p>

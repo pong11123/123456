@@ -23,6 +23,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAuthorizedOwner() {
+      return isVerifiedUser()
+        && request.auth.token.email == 'pong088078@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -89,7 +94,11 @@ service cloud.firestore {
         && cfg.failSafeOff is bool
         && cfg.humHighFanOn is bool
         && isNumRange(cfg.humOnPct, 10, 100)
-        && isNumRange(cfg.humOffPct, 0, 100);
+        && isNumRange(cfg.humOffPct, 0, 100)
+        && cfg.coolOffC < cfg.coolOnC
+        && cfg.heatOnC < cfg.heatOffC
+        && cfg.minTempAlarmC < cfg.maxTempAlarmC
+        && (cfg.mode != 'AUTO' || cfg.fanPinKey != cfg.heaterPinKey);
     }
 
     function isValidDevice(data) {
@@ -237,15 +246,15 @@ service cloud.firestore {
 
     // ---------- /users/{userId} (PII strictly owner-only) ----------
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow get: if isAuthorizedOwner() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
-      allow create: if isVerifiedUser()
+      allow create: if isAuthorizedOwner()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if isAuthorizedOwner()
         && isValidId(userId)
         && request.auth.uid == userId
         && isValidUserProfile(incoming())
@@ -261,15 +270,15 @@ service cloud.firestore {
 
     // ---------- /devices/{deviceId} ----------
     match /devices/{deviceId} {
-      allow get: if isSignedIn() && isValidId(deviceId) && existing().ownerId == request.auth.uid;
-      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
-      allow create: if isVerifiedUser()
+      allow get: if isAuthorizedOwner() && isValidId(deviceId) && existing().ownerId == request.auth.uid;
+      allow list: if isAuthorizedOwner() && existing().ownerId == request.auth.uid;
+      allow create: if isAuthorizedOwner()
         && isValidId(deviceId)
         && isValidDevice(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().lastSeenAt == request.time;
-      allow update: if isVerifiedUser()
+      allow update: if isAuthorizedOwner()
         && isValidId(deviceId)
         && isValidDevice(incoming())
         && existing().ownerId == request.auth.uid
@@ -286,21 +295,21 @@ service cloud.firestore {
           // Action: Simulate/Sync telemetry heartbeat (including optional DHT22 readings)
           || incoming().diff(existing()).affectedKeys().hasOnly(['ipAddress', 'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue', 'temperatureC', 'humidityPct', 'lastSeenAt', 'updatedAt'])
         );
-      allow delete: if isVerifiedUser()
+      allow delete: if isAuthorizedOwner()
         && isValidId(deviceId)
         && existing().ownerId == request.auth.uid;
 
       // ---------- /devices/{deviceId}/pins/{pinId} ----------
       match /pins/{pinId} {
-        allow get: if isSignedIn()
+        allow get: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(pinId)
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow list: if isSignedIn()
+        allow list: if isAuthorizedOwner()
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow create: if isVerifiedUser()
+        allow create: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(pinId)
           && isValidPinChannel(incoming(), deviceId)
@@ -308,7 +317,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isDeviceOwner(deviceId);
-        allow update: if isVerifiedUser()
+        allow update: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(pinId)
           && isValidPinChannel(incoming(), deviceId)
@@ -329,7 +338,7 @@ service cloud.firestore {
             // Action: Update pin configuration
             || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'room', 'mode', 'activeLogic', 'bootState', 'wattage', 'iconType', 'state', 'brightness', 'updatedAt'])
           );
-        allow delete: if isVerifiedUser()
+        allow delete: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(pinId)
           && existing().ownerId == request.auth.uid
@@ -338,22 +347,22 @@ service cloud.firestore {
 
       // ---------- /devices/{deviceId}/schedules/{scheduleId} ----------
       match /schedules/{scheduleId} {
-        allow get: if isSignedIn()
+        allow get: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(scheduleId)
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow list: if isSignedIn()
+        allow list: if isAuthorizedOwner()
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow create: if isVerifiedUser()
+        allow create: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(scheduleId)
           && isValidScheduleRule(incoming(), deviceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isDeviceOwner(deviceId);
-        allow update: if isVerifiedUser()
+        allow update: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(scheduleId)
           && isValidScheduleRule(incoming(), deviceId)
@@ -369,7 +378,7 @@ service cloud.firestore {
             // Action: Edit full rule
             || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pinKey', 'action', 'brightness', 'hour', 'minute', 'days', 'enabled', 'updatedAt'])
           );
-        allow delete: if isVerifiedUser()
+        allow delete: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(scheduleId)
           && existing().ownerId == request.auth.uid
@@ -378,22 +387,22 @@ service cloud.firestore {
 
       // ---------- /devices/{deviceId}/scenes/{sceneId} ----------
       match /scenes/{sceneId} {
-        allow get: if isSignedIn()
+        allow get: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(sceneId)
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow list: if isSignedIn()
+        allow list: if isAuthorizedOwner()
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow create: if isVerifiedUser()
+        allow create: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(sceneId)
           && isValidLightingScene(incoming(), deviceId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && isDeviceOwner(deviceId);
-        allow update: if isVerifiedUser()
+        allow update: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(sceneId)
           && isValidLightingScene(incoming(), deviceId)
@@ -404,7 +413,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isDeviceOwner(deviceId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'presetType', 'targetStates', 'updatedAt']);
-        allow delete: if isVerifiedUser()
+        allow delete: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(sceneId)
           && existing().ownerId == request.auth.uid
@@ -413,22 +422,22 @@ service cloud.firestore {
 
       // ---------- /devices/{deviceId}/logs/{logId} (Immutable audit trail) ----------
       match /logs/{logId} {
-        allow get: if isSignedIn()
+        allow get: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(logId)
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow list: if isSignedIn()
+        allow list: if isAuthorizedOwner()
           && existing().ownerId == request.auth.uid
           && isDeviceOwner(deviceId);
-        allow create: if isVerifiedUser()
+        allow create: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(logId)
           && isValidActivityLog(incoming(), deviceId)
           && incoming().createdAt == request.time
           && isDeviceOwner(deviceId);
         allow update: if false;
-        allow delete: if isVerifiedUser()
+        allow delete: if isAuthorizedOwner()
           && isValidId(deviceId)
           && isValidId(logId)
           && existing().ownerId == request.auth.uid

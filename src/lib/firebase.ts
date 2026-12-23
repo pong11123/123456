@@ -9,8 +9,6 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
-  doc,
-  getDocFromServer,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -19,6 +17,12 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const firebaseMeta = firebaseConfig;
+export const AUTHORIZED_OWNER_EMAIL = 'pong088078@gmail.com';
+
+export function isAuthorizedOwnerEmail(email?: string | null, emailVerified?: boolean): boolean {
+  if (!email || !emailVerified) return false;
+  return email.trim().toLowerCase() === AUTHORIZED_OWNER_EMAIL;
+}
 
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -54,38 +58,12 @@ export function handleFirestoreError(
   path: string | null
 ): never {
   const message = error instanceof Error ? error.message : String(error);
-  const errInfo: FirestoreErrorInfo = {
+  const safeInfo = {
     error: message,
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
     operationType,
-    path,
+    path: path ? path.split('/').slice(0, 2).join('/') : null,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
-
-export async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline')
-    ) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
+  throw new Error(JSON.stringify(safeInfo));
 }
 
 export function formatAuthError(err: unknown): string | null {
@@ -144,5 +122,3 @@ export async function signInWithGoogle() {
 export async function signOutUser() {
   return signOut(auth);
 }
-
-testConnection();

@@ -907,3 +907,4 @@ export async function clearDeviceLogs(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+

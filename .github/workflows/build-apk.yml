@@ -55,15 +55,20 @@ jobs:
           '
 
       - name: Generate signing keystore
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          KS_PASS="${ANDROID_KEYSTORE_PASSWORD:-$(openssl rand -base64 24 | tr -d '=+/\n' | cut -c1-20)}"
+          echo "::add-mask::$KS_PASS"
+          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
           keytool -genkeypair -noprompt \
             -keystore android.keystore \
             -alias luminode \
             -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass luminode2026 -keypass luminode2026 \
+            -storepass "$KS_PASS" -keypass "$KS_PASS" \
             -dname "CN=LumiNode, OU=IoT, O=LumiNode, L=Bangkok, S=BKK, C=TH"
           echo "SHA256 Fingerprint (for Digital Asset Links):"
-          keytool -list -v -keystore android.keystore -alias luminode -storepass luminode2026 | grep "SHA256:"
+          keytool -list -v -keystore android.keystore -alias luminode -storepass "$KS_PASS" | grep "SHA256:"
 
       - name: Initialize & build TWA APK from Web App Manifest
         env:
@@ -111,8 +116,8 @@ jobs:
           '
           cd twa
           bubblewrap update --skipVersionUpgrade --noPrompt || (yes | bubblewrap update --skipVersionUpgrade) || true
-          BUBBLEWRAP_KEYSTORE_PASSWORD=luminode2026 \
-          BUBBLEWRAP_KEY_PASSWORD=luminode2026 \
+          BUBBLEWRAP_KEYSTORE_PASSWORD="$KS_PASS" \
+          BUBBLEWRAP_KEY_PASSWORD="$KS_PASS" \
           bubblewrap build --skipPwaValidation
 
       - name: Upload signed APK artifact

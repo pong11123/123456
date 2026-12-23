@@ -4,6 +4,35 @@ import { firebaseMeta } from './firebase';
 export interface FirmwareOptions {
   refreshToken?: string;
   dhtPinKey?: Device['dhtPinKey'];
+  setupApPassword?: string;
+}
+
+export function generateStrongApPassword(length = 12): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+}
+
+function escapeCppString(raw: string): string {
+  return String(raw || '')
+    .replace(/[\r\n]/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"');
+}
+
+function sanitizeCppComment(raw: string): string {
+  return String(raw || '')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\*\//g, '* /')
+    .trim()
+    .slice(0, 80);
 }
 
 export function generateEsp8266Firmware(
@@ -30,8 +59,16 @@ export function generateEsp8266Firmware(
   );
   const enabledSchedules = schedules.filter((s) => s.enabled);
   const refreshTokenValue = (options.refreshToken || '').trim();
-  const safeRefreshToken = refreshTokenValue.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  const escapedOwnerUid = (device.ownerId || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const safeRefreshToken = escapeCppString(refreshTokenValue);
+  const escapedOwnerUid = escapeCppString(device.ownerId || '');
+  const escapedDeviceId = escapeCppString(device.id || '');
+  const safeSetupApPassword = escapeCppString(
+    options.setupApPassword && options.setupApPassword.length >= 8
+      ? options.setupApPassword
+      : generateStrongApPassword(12)
+  );
+  const safeDeviceNameComment = sanitizeCppComment(device.name);
+  const safeLocationComment = sanitizeCppComment(device.location || 'Smart Home');
 
   const pinStructLines = activePins
     .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -39,7 +76,7 @@ export function generateEsp8266Firmware(
       const modeVal = p.mode === 'PWM' ? 'MODE_PWM' : 'MODE_OUTPUT';
       const activeLow = p.activeLogic === 'ACTIVE_LOW' ? 'true' : 'false';
       const bootOn = p.bootState === 'ON' ? 'true' : 'false';
-      return `  { "${p.pinKey}", ${p.gpio}, ${modeVal}, ${activeLow}, ${bootOn}, false, ${p.brightness} }, // ${p.name} (${p.room})`;
+      return `  { "${escapeCppString(p.pinKey)}", ${p.gpio}, ${modeVal}, ${activeLow}, ${bootOn}, false, ${p.brightness} }, // ${sanitizeCppComment(p.name)} (${sanitizeCppComment(p.room)})`;
     })
     .join('\n');
 
@@ -48,9 +85,9 @@ export function generateEsp8266Firmware(
       ? enabledSchedules
           .map((s) => {
             const daysMask = s.days.reduce((mask, d) => mask | (1 << d), 0);
-            return `  { "${s.pinKey}", "${s.action}", ${s.brightness}, ${s.hour}, ${s.minute}, 0b${daysMask
+            return `  { "${escapeCppString(s.pinKey)}", "${escapeCppString(s.action)}", ${s.brightness}, ${s.hour}, ${s.minute}, 0b${daysMask
               .toString(2)
-              .padStart(7, '0')}, -1 }, // ${s.title}`;
+              .padStart(7, '0')}, -1 }, // ${sanitizeCppComment(s.title)}`;
           })
           .join('\n')
       : '  // เพิ่มตารางตั้งเวลาในหน้าเว็บแล้วสร้างโค้ดใหม่อีกครั้ง';
@@ -82,11 +119,11 @@ const unsigned long THERMO_SYNC_INTERVAL_MS = 15000UL;
   return `/*
  * ============================================================
  * LumiNode ESP8266 Smart Light Control Firmware (Firestore Sync)
- * อุปกรณ์: ${device.name} (${device.location || 'Smart Home'})
- * บอร์ด: ${device.boardType}
- * Device ID: ${device.id}
- * Firebase Project: ${firebaseMeta.projectId}
- * Database ID: ${firebaseMeta.firestoreDatabaseId}
+ * อุปกรณ์: ${safeDeviceNameComment} (${safeLocationComment})
+ * บอร์ด: ${sanitizeCppComment(device.boardType)}
+ * Device ID: ${sanitizeCppComment(device.id)}
+ * Firebase Project: ${sanitizeCppComment(firebaseMeta.projectId)}
+ * Database ID: ${sanitizeCppComment(firebaseMeta.firestoreDatabaseId)}
  * ------------------------------------------------------------
  * ไลบรารีที่ต้องติดตั้งใน Arduino IDE:
  *   1. ESP8266 Board Package (v3.1.2+) [มี WiFi/WebServer/DNS/EEPROM ในตัว]
@@ -94,12 +131,12 @@ const unsigned long THERMO_SYNC_INTERVAL_MS = 15000UL;
  * ------------------------------------------------------------
  * วิธีย้ายบอร์ดไปเชื่อม Wi-Fi ที่อื่น (ไม่ต้องอัปโหลดโค้ดใหม่!):
  *   - เสียบบอร์ดที่ใหม่ รอ 18 วินาที บอร์ดจะปล่อย Wi-Fi ชื่อ "LumiNode-Setup-XXXX"
- *     (รหัสผ่าน: 12345678) แล้วใช้มือถือเปิด http://192.168.4.1 เพื่อเลือก Wi-Fi ใหม่
+ *     (ใช้รหัสผ่าน SETUP_AP_PASSWORD ด้านล่าง) แล้วเปิด http://192.168.4.1
  *   - หากยังอยู่ที่เดิมแต่อยากเปลี่ยน Wi-Fi: กดปุ่ม RST บนบอร์ด 3 ครั้งติดกัน
  *     (แต่ละครั้งห่างไม่เกิน 4 วินาที) บอร์ดจะเข้าโหมดตั้งค่า Wi-Fi ทันที
  * ------------------------------------------------------------
- * คำเตือนความปลอดภัย: ห้ามอัปโหลดไฟล์ .ino ที่มี WIFI_PASSWORD หรือ
- * FIREBASE_REFRESH_TOKEN ขึ้น GitHub Repository แบบ Public
+ * คำเตือนความปลอดภัย: ห้ามอัปโหลดไฟล์ .ino ที่มี SETUP_AP_PASSWORD,
+ * WIFI_PASSWORD หรือ FIREBASE_REFRESH_TOKEN ขึ้น GitHub แบบ Public
  * ============================================================
  */
 
@@ -115,14 +152,14 @@ ${dhtIncludes}#include <time.h>
 ${dhtSetupBlock}// ---------- 1) Wi-Fi เริ่มต้น (เว้นว่างได้ แล้วค่อยตั้งผ่านมือถือ) ----------
 const char* DEFAULT_WIFI_SSID     = "";
 const char* DEFAULT_WIFI_PASSWORD = "";
-const char* SETUP_AP_PASSWORD     = "12345678"; // รหัสผ่านตอนตั้งค่า (อย่างน้อย 8 ตัว)
+const char* SETUP_AP_PASSWORD     = "${safeSetupApPassword}"; // รหัสผ่านสุ่มเฉพาะบอร์ดนี้สำหรับโหมดตั้งค่า Wi-Fi
 
 // ---------- 2) ตั้งค่า Firebase Firestore & Auto Token Refresh ----------
-const char* FIREBASE_PROJECT_ID    = "${firebaseMeta.projectId}";
-const char* FIRESTORE_DB_ID        = "${firebaseMeta.firestoreDatabaseId}";
-const char* FIREBASE_API_KEY       = "${firebaseMeta.apiKey}";
+const char* FIREBASE_PROJECT_ID    = "${escapeCppString(firebaseMeta.projectId)}";
+const char* FIRESTORE_DB_ID        = "${escapeCppString(firebaseMeta.firestoreDatabaseId)}";
+const char* FIREBASE_API_KEY       = "${escapeCppString(firebaseMeta.apiKey)}";
 const char* FIREBASE_OWNER_UID     = "${escapedOwnerUid}";
-const char* DEVICE_ID              = "${device.id}";
+const char* DEVICE_ID              = "${escapedDeviceId}";
 const char* FIREBASE_REFRESH_TOKEN = "${safeRefreshToken || 'YOUR_FIREBASE_REFRESH_TOKEN'}";
 
 String idToken = "";
@@ -349,8 +386,16 @@ void checkLocalSchedules();
 DNSServer* dnsServer = nullptr;
 ESP8266WebServer* webServer = nullptr;
 String setupApName = "";
+String portalCsrfToken = "";
 String cachedNetButtons = "";
 unsigned long portalStartMs = 0;
+
+void sendPortalSecurityHeaders() {
+  if (!webServer) return;
+  webServer->sendHeader("X-Frame-Options", "DENY");
+  webServer->sendHeader("X-Content-Type-Options", "nosniff");
+  webServer->sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+}
 
 void scanNearbyWiFiHtml() {
   WiFi.mode(WIFI_AP_STA);
@@ -368,7 +413,7 @@ void scanNearbyWiFiHtml() {
 void handlePortalRoot() {
   if (!webServer) return;
   String html;
-  html.reserve(2400);
+  html.reserve(2500);
   html = F("<!doctype html><html lang='th'><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"
     "<title>ตั้งค่า Wi-Fi · LumiNode</title>"
@@ -389,6 +434,9 @@ void handlePortalRoot() {
     "<p>เลือก Wi-Fi 2.4 GHz สำหรับบอร์ด ");
   html += escapeHtml(setupApName);
   html += F("</p><form method='POST' action='/save'>"
+    "<input type='hidden' name='csrf' value='");
+  html += escapeHtml(portalCsrfToken);
+  html += F("'>"
     "<label>ชื่อ Wi-Fi (SSID)</label>"
     "<input id='s' name='ssid' type='text' maxlength='32' required placeholder='แตะเลือกด้านล่างหรือพิมพ์เอง' value='");
   html += escapeHtml(String(wifiCfg.ssid));
@@ -402,18 +450,25 @@ void handlePortalRoot() {
     "<a class='btn2' style='margin-top:0' href='/rescan'>สแกนใหม่</a></div>");
   html += cachedNetButtons.length() > 0 ? cachedNetButtons : "<div style='font-size:12px;color:#64748b'>ไม่พบสัญญาณ Wi-Fi กรุณากดสแกนใหม่</div>";
   html += F("</div></div><script>function pick(s){document.getElementById('s').value=s;document.getElementById('p').focus();}</script></body></html>");
+  sendPortalSecurityHeaders();
   webServer->send(200, "text/html; charset=utf-8", html);
 }
 
 void handlePortalRescan() {
   scanNearbyWiFiHtml();
   if (!webServer) return;
+  sendPortalSecurityHeaders();
   webServer->sendHeader("Location", "/");
   webServer->send(302, "text/plain", "");
 }
 
 void handlePortalSave() {
   if (!webServer) return;
+  sendPortalSecurityHeaders();
+  if (portalCsrfToken.length() == 0 || webServer->arg("csrf") != portalCsrfToken) {
+    webServer->send(403, "text/plain; charset=utf-8", "คำขอไม่ถูกต้อง กรุณาโหลดหน้าใหม่");
+    return;
+  }
   String newSsid = webServer->arg("ssid");
   String newPass = webServer->arg("pass");
   newSsid.trim();
@@ -441,6 +496,9 @@ void startWiFiSetupPortal() {
   if (setupPortalActive) return;
   setupPortalActive = true;
   setupApName = buildSetupApName();
+  char tokBuf[17];
+  snprintf(tokBuf, sizeof(tokBuf), "%08X%08X", (uint32_t)os_random(), (uint32_t)os_random());
+  portalCsrfToken = String(tokBuf);
 
   // สแกน Wi-Fi ล่วงหน้าในโหมด STA เพื่อลดการใช้ RAM และป้องกันการค้างบนมือถือ
   WiFi.disconnect(false);
@@ -470,7 +528,6 @@ void startWiFiSetupPortal() {
   LOG_PRINTLN("========================================");
   LOG_PRINTLN("[SETUP] Wi-Fi Config Portal READY");
   LOG_PRINT("[SETUP] SSID: "); LOG_PRINTLN(setupApName);
-  LOG_PRINT("[SETUP] PASS: "); LOG_PRINTLN(SETUP_AP_PASSWORD);
   LOG_PRINT("[SETUP] OPEN: http://"); LOG_PRINTLN(apIP.toString());
   LOG_PRINTLN("========================================");
 }
@@ -1210,15 +1267,20 @@ jobs:
           '
 
       - name: Generate signing keystore
+        env:
+          ANDROID_KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          KS_PASS="\${ANDROID_KEYSTORE_PASSWORD:-\$(openssl rand -base64 24 | tr -d '=+/\n' | cut -c1-20)}"
+          echo "::add-mask::\$KS_PASS"
+          echo "KS_PASS=\$KS_PASS" >> "\$GITHUB_ENV"
           keytool -genkeypair -noprompt \\
             -keystore android.keystore \\
             -alias luminode \\
             -keyalg RSA -keysize 2048 -validity 10000 \\
-            -storepass luminode2026 -keypass luminode2026 \\
+            -storepass "\$KS_PASS" -keypass "\$KS_PASS" \\
             -dname "CN=LumiNode, OU=IoT, O=LumiNode, L=Bangkok, S=BKK, C=TH"
           echo "SHA256 Fingerprint (for Digital Asset Links):"
-          keytool -list -v -keystore android.keystore -alias luminode -storepass luminode2026 | grep "SHA256:"
+          keytool -list -v -keystore android.keystore -alias luminode -storepass "\$KS_PASS" | grep "SHA256:"
 
       - name: Initialize & build TWA APK from Web App Manifest
         env:
@@ -1266,8 +1328,8 @@ jobs:
           '
           cd twa
           bubblewrap update --skipVersionUpgrade --noPrompt || (yes | bubblewrap update --skipVersionUpgrade) || true
-          BUBBLEWRAP_KEYSTORE_PASSWORD=luminode2026 \\
-          BUBBLEWRAP_KEY_PASSWORD=luminode2026 \\
+          BUBBLEWRAP_KEYSTORE_PASSWORD="\$KS_PASS" \\
+          BUBBLEWRAP_KEY_PASSWORD="\$KS_PASS" \\
           bubblewrap build --skipPwaValidation
 
       - name: Upload signed APK artifact

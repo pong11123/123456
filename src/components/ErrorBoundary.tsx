@@ -25,7 +25,7 @@ export class ErrorBoundary extends React.Component<
         } else if (String(parsed.error).includes('insufficient permissions')) {
           message = 'สิทธิ์การเข้าถึงข้อมูลถูกปฏิเสธ กรุณาออกจากระบบและเข้าสู่ระบบใหม่อีกครั้ง';
         } else {
-          message = `${parsed.error} (${parsed.operationType || 'operation'} · ${parsed.path || ''})`;
+          message = 'เกิดข้อผิดพลาดระหว่างติดต่อฐานข้อมูล กรุณาลองใหม่อีกครั้ง';
         }
       }
     } catch {
