@@ -1,0 +1,416 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user settings and electricity rate configuration",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "electricityRate": {
+          "type": "number",
+          "description": "THB per kWh for cost estimation (0-50)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "electricityRate", "createdAt", "updatedAt"]
+    },
+    "Device": {
+      "title": "Device",
+      "description": "An ESP8266 NodeMCU controller registered by the user",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "boardType": {
+          "type": "string",
+          "enum": ["nodemcu_v2", "nodemcu_v3", "wemos_d1_mini", "esp12f"]
+        },
+        "ipAddress": {
+          "type": "string",
+          "maxLength": 45
+        },
+        "wifiRssi": {
+          "type": "number"
+        },
+        "firmwareVersion": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "adcValue": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "location",
+        "boardType",
+        "ipAddress",
+        "wifiRssi",
+        "firmwareVersion",
+        "isOnline",
+        "adcValue",
+        "notes",
+        "createdAt",
+        "updatedAt",
+        "lastSeenAt"
+      ]
+    },
+    "PinChannel": {
+      "title": "PinChannel",
+      "description": "Configuration and live state for a single ESP8266 GPIO pin",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pinKey": {
+          "type": "string",
+          "enum": ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "RX", "TX", "A0"]
+        },
+        "gpio": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "room": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["OUTPUT", "PWM", "INPUT_ADC", "DISABLED"]
+        },
+        "activeLogic": {
+          "type": "string",
+          "enum": ["ACTIVE_LOW", "ACTIVE_HIGH"]
+        },
+        "bootState": {
+          "type": "string",
+          "enum": ["OFF", "ON", "RESTORE"]
+        },
+        "state": {
+          "type": "boolean"
+        },
+        "brightness": {
+          "type": "number"
+        },
+        "wattage": {
+          "type": "number"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "safetyTier": {
+          "type": "string",
+          "enum": ["SAFE", "CAUTION", "SERIAL", "ANALOG"]
+        },
+        "iconType": {
+          "type": "string",
+          "enum": ["bulb", "ceiling", "strip", "outdoor", "fan", "socket", "pump", "sensor"]
+        },
+        "sortOrder": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "pinKey",
+        "gpio",
+        "name",
+        "room",
+        "mode",
+        "activeLogic",
+        "bootState",
+        "state",
+        "brightness",
+        "wattage",
+        "locked",
+        "safetyTier",
+        "iconType",
+        "sortOrder",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduleRule": {
+      "title": "ScheduleRule",
+      "description": "Recurring automation schedule for ESP8266 lighting pins",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "pinKey": {
+          "type": "string",
+          "enum": ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "RX", "TX", "ALL"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["ON", "OFF", "PWM"]
+        },
+        "brightness": {
+          "type": "number"
+        },
+        "hour": {
+          "type": "number"
+        },
+        "minute": {
+          "type": "number"
+        },
+        "days": {
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "title",
+        "pinKey",
+        "action",
+        "brightness",
+        "hour",
+        "minute",
+        "days",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LightingScene": {
+      "title": "LightingScene",
+      "description": "Saved multi-pin preset scene",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "presetType": {
+          "type": "string",
+          "enum": ["custom", "home", "sleep", "away", "night"]
+        },
+        "targetStates": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "name",
+        "description",
+        "presetType",
+        "targetStates",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable event history log for pin toggles and configuration changes",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pinKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "pinName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "action": {
+          "type": "string",
+          "enum": ["ON", "OFF", "PWM", "CONFIG", "SCENE", "SCHEDULE", "LOCK", "UNLOCK", "MASTER_ON", "MASTER_OFF"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["web", "schedule", "scene", "device"]
+        },
+        "previousValue": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "newValue": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "deviceId",
+        "pinKey",
+        "pinName",
+        "action",
+        "source",
+        "previousValue",
+        "newValue",
+        "note",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and electricity rate configuration"
+    },
+    "/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/Device" },
+      "description": "ESP8266 controller devices owned by authenticated users"
+    },
+    "/devices/{deviceId}/pins/{pinId}": {
+      "schema": { "$ref": "#/entities/PinChannel" },
+      "description": "All 12 GPIO/ADC channels on an ESP8266 controller"
+    },
+    "/devices/{deviceId}/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/ScheduleRule" },
+      "description": "Automated recurring schedules attached to an ESP8266 device"
+    },
+    "/devices/{deviceId}/scenes/{sceneId}": {
+      "schema": { "$ref": "#/entities/LightingScene" },
+      "description": "Multi-pin lighting scene presets attached to an ESP8266 device"
+    },
+    "/devices/{deviceId}/logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable activity audit history logs for an ESP8266 device"
+    }
+  }
+}

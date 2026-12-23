@@ -1,0 +1,890 @@
+import { Device, PinChannel, ScheduleRule } from '../types';
+import { firebaseMeta } from './firebase';
+
+export interface FirmwareOptions {
+  refreshToken?: string;
+}
+
+export function generateEsp8266Firmware(
+  device: Device,
+  pins: PinChannel[],
+  schedules: ScheduleRule[],
+  options: FirmwareOptions = {}
+): string {
+  const activePins = pins.filter(
+    (p) => p.pinKey !== 'A0' && p.mode !== 'DISABLED'
+  );
+  const usesSerialPins = activePins.some(
+    (p) => p.pinKey === 'RX' || p.pinKey === 'TX'
+  );
+  const enabledSchedules = schedules.filter((s) => s.enabled);
+  const refreshTokenValue = (options.refreshToken || '').trim();
+  const safeRefreshToken = refreshTokenValue.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const escapedOwnerUid = (device.ownerId || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+  const pinStructLines = activePins
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .map((p) => {
+      const modeVal = p.mode === 'PWM' ? 'MODE_PWM' : 'MODE_OUTPUT';
+      const activeLow = p.activeLogic === 'ACTIVE_LOW' ? 'true' : 'false';
+      const bootOn = p.bootState === 'ON' ? 'true' : 'false';
+      return `  { "${p.pinKey}", ${p.gpio}, ${modeVal}, ${activeLow}, ${bootOn}, false, ${p.brightness} }, // ${p.name} (${p.room})`;
+    })
+    .join('\n');
+
+  const scheduleLines =
+    enabledSchedules.length > 0
+      ? enabledSchedules
+          .map((s) => {
+            const daysMask = s.days.reduce((mask, d) => mask | (1 << d), 0);
+            return `  { "${s.pinKey}", "${s.action}", ${s.brightness}, ${s.hour}, ${s.minute}, 0b${daysMask
+              .toString(2)
+              .padStart(7, '0')}, -1 }, // ${s.title}`;
+          })
+          .join('\n')
+      : '  // เพิ่มตารางตั้งเวลาในหน้าเว็บแล้วสร้างโค้ดใหม่อีกครั้ง';
+
+  return `/*
+ * ============================================================
+ * LumiNode ESP8266 Smart Light Control Firmware (Firestore Sync)
+ * อุปกรณ์: ${device.name} (${device.location || 'Smart Home'})
+ * บอร์ด: ${device.boardType}
+ * Device ID: ${device.id}
+ * Firebase Project: ${firebaseMeta.projectId}
+ * Database ID: ${firebaseMeta.firestoreDatabaseId}
+ * ------------------------------------------------------------
+ * ไลบรารีที่ต้องติดตั้งใน Arduino IDE:
+ *   1. ESP8266 Board Package (v3.1.2+) [มี WiFi/WebServer/DNS/EEPROM ในตัว]
+ *   2. ArduinoJson (v7.x) โดย Benoit Blanchon
+ * ------------------------------------------------------------
+ * วิธีย้ายบอร์ดไปเชื่อม Wi-Fi ที่อื่น (ไม่ต้องอัปโหลดโค้ดใหม่!):
+ *   - เสียบบอร์ดที่ใหม่ รอ 18 วินาที บอร์ดจะปล่อย Wi-Fi ชื่อ "LumiNode-Setup-XXXX"
+ *     (รหัสผ่าน: 12345678) แล้วใช้มือถือเปิด http://192.168.4.1 เพื่อเลือก Wi-Fi ใหม่
+ *   - หากยังอยู่ที่เดิมแต่อยากเปลี่ยน Wi-Fi: กดปุ่ม RST บนบอร์ด 3 ครั้งติดกัน
+ *     (แต่ละครั้งห่างไม่เกิน 4 วินาที) บอร์ดจะเข้าโหมดตั้งค่า Wi-Fi ทันที
+ * ------------------------------------------------------------
+ * คำเตือนความปลอดภัย: ห้ามอัปโหลดไฟล์ .ino ที่มี WIFI_PASSWORD หรือ
+ * FIREBASE_REFRESH_TOKEN ขึ้น GitHub Repository แบบ Public
+ * ============================================================
+ */
+
+#include <ESP8266WiFi.h>
+#include <ESP8266HTTPClient.h>
+#include <ESP8266WebServer.h>
+#include <DNSServer.h>
+#include <EEPROM.h>
+#include <WiFiClientSecureBearSSL.h>
+#include <ArduinoJson.h>
+#include <time.h>
+
+// ---------- 1) Wi-Fi เริ่มต้น (เว้นว่างได้ แล้วค่อยตั้งผ่านมือถือ) ----------
+const char* DEFAULT_WIFI_SSID     = "";
+const char* DEFAULT_WIFI_PASSWORD = "";
+const char* SETUP_AP_PASSWORD     = "12345678"; // รหัสผ่านตอนตั้งค่า (อย่างน้อย 8 ตัว)
+
+// ---------- 2) ตั้งค่า Firebase Firestore & Auto Token Refresh ----------
+const char* FIREBASE_PROJECT_ID    = "${firebaseMeta.projectId}";
+const char* FIRESTORE_DB_ID        = "${firebaseMeta.firestoreDatabaseId}";
+const char* FIREBASE_API_KEY       = "${firebaseMeta.apiKey}";
+const char* FIREBASE_OWNER_UID     = "${escapedOwnerUid}";
+const char* DEVICE_ID              = "${device.id}";
+const char* FIREBASE_REFRESH_TOKEN = "${safeRefreshToken || 'YOUR_FIREBASE_REFRESH_TOKEN'}";
+
+String idToken = "";
+unsigned long tokenExpiresAtMs = 0;
+
+// เปิด/ปิด Serial Monitor อัตโนมัติ (ปิดอัตโนมัติเมื่อเปิดใช้ขา RX/TX)
+#define USE_SERIAL_LOG ${usesSerialPins ? '0' : '1'}
+#if USE_SERIAL_LOG
+  #define LOG_PRINT(x)      Serial.print(x)
+  #define LOG_PRINTLN(x)    Serial.println(x)
+  #define LOG_PRINTF(...)   Serial.printf(__VA_ARGS__)
+#else
+  #define LOG_PRINT(x)
+  #define LOG_PRINTLN(x)
+  #define LOG_PRINTF(...)
+#endif
+
+// ---------- 3) กำหนดโครงสร้างขา ESP8266 ----------
+enum ChannelMode { MODE_OUTPUT, MODE_PWM };
+
+struct PinChannelConfig {
+  const char* key;
+  uint8_t gpio;
+  ChannelMode mode;
+  bool activeLow;
+  bool bootOn;
+  bool currentState;
+  uint8_t brightness;
+};
+
+PinChannelConfig channels[] = {
+${pinStructLines || '  { "D1", 5, MODE_OUTPUT, true, false, false, 100 },'}
+};
+const size_t CHANNEL_COUNT = sizeof(channels) / sizeof(channels[0]);
+
+// ---------- 4) ตารางเวลาออฟไลน์ (ซิงค์ NTP เวลาประเทศไทย UTC+7) ----------
+struct LocalSchedule {
+  const char* pinKey;
+  const char* action;
+  uint8_t brightness;
+  uint8_t hour;
+  uint8_t minute;
+  uint8_t daysMask; // Bit 0 = อาทิตย์ ... Bit 6 = เสาร์
+  int lastRunDay;
+};
+
+LocalSchedule schedules[] = {
+${scheduleLines}
+};
+const size_t SCHEDULE_COUNT = ${enabledSchedules.length > 0 ? 'sizeof(schedules) / sizeof(schedules[0])' : '0'};
+
+unsigned long lastPollMs = 0;
+unsigned long lastHeartbeatMs = 0;
+const unsigned long POLL_INTERVAL_MS = 2500;       // ดึงสถานะทุก 2.5 วินาที
+const unsigned long HEARTBEAT_INTERVAL_MS = 30000; // ส่ง RSSI/IP/A0 ทุก 30 วินาที
+
+void applyHardwareOutput(PinChannelConfig &ch) {
+  if (ch.mode == MODE_PWM) {
+    int duty = ch.currentState ? map(ch.brightness, 0, 100, 0, 1023) : 0;
+    if (ch.activeLow) {
+      duty = 1023 - duty;
+    }
+    analogWrite(ch.gpio, duty);
+  } else {
+    bool level = ch.activeLow ? !ch.currentState : ch.currentState;
+    digitalWrite(ch.gpio, level ? HIGH : LOW);
+  }
+}
+
+void initAllPins() {
+  analogWriteRange(1023);
+  for (size_t i = 0; i < CHANNEL_COUNT; i++) {
+    pinMode(channels[i].gpio, OUTPUT);
+    channels[i].currentState = channels[i].bootOn;
+    applyHardwareOutput(channels[i]);
+  }
+  LOG_PRINTF("[PIN] Initialized %u channels\\n", (unsigned int)CHANNEL_COUNT);
+}
+
+// ---------- EEPROM เก็บค่า Wi-Fi ถาวร + Triple-Reset ----------
+struct WiFiStore {
+  uint8_t magic;
+  uint8_t bootCount;
+  char ssid[33];
+  char pass[65];
+};
+
+const int EEPROM_SIZE = 128;
+const uint8_t WIFI_MAGIC = 0x4C;
+WiFiStore wifiCfg;
+bool bootFlagPendingClear = false;
+bool setupPortalActive = false;
+
+void loadWiFiStore() {
+  EEPROM.begin(EEPROM_SIZE);
+  EEPROM.get(0, wifiCfg);
+  if (wifiCfg.magic != WIFI_MAGIC) {
+    memset(&wifiCfg, 0, sizeof(wifiCfg));
+    wifiCfg.magic = WIFI_MAGIC;
+    wifiCfg.bootCount = 0;
+    if (strlen(DEFAULT_WIFI_SSID) > 0 && strcmp(DEFAULT_WIFI_SSID, "YOUR_WIFI_NAME") != 0) {
+      strncpy(wifiCfg.ssid, DEFAULT_WIFI_SSID, 32);
+      strncpy(wifiCfg.pass, DEFAULT_WIFI_PASSWORD, 64);
+    }
+    EEPROM.put(0, wifiCfg);
+    EEPROM.commit();
+  }
+}
+
+void saveWiFiStore() {
+  wifiCfg.magic = WIFI_MAGIC;
+  EEPROM.put(0, wifiCfg);
+  EEPROM.commit();
+}
+
+String escapeHtml(const String &raw) {
+  String out;
+  out.reserve(raw.length() + 8);
+  for (size_t i = 0; i < raw.length(); i++) {
+    char c = raw[i];
+    if (c == '&') out += "&amp;";
+    else if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
+    else if (c == '"') out += "&quot;";
+    else if (c == '\\'') out += "&#39;";
+    else out += c;
+  }
+  return out;
+}
+
+String buildSetupApName() {
+  char name[32];
+  snprintf(name, sizeof(name), "LumiNode-Setup-%04X", (uint16_t)(ESP.getChipId() & 0xFFFF));
+  return String(name);
+}
+
+void checkLocalSchedules();
+
+DNSServer* dnsServer = nullptr;
+ESP8266WebServer* webServer = nullptr;
+String setupApName = "";
+String cachedNetButtons = "";
+unsigned long portalStartMs = 0;
+
+void scanNearbyWiFiHtml() {
+  WiFi.mode(WIFI_AP_STA);
+  int n = WiFi.scanNetworks();
+  cachedNetButtons = "";
+  for (int i = 0; i < n && i < 12; i++) {
+    String safeSsid = escapeHtml(WiFi.SSID(i));
+    if (safeSsid.length() == 0) continue;
+    cachedNetButtons += "<button type='button' class='net' onclick=\\"pick(this.dataset.s)\\" data-s='" + safeSsid + "'>";
+    cachedNetButtons += "<span>" + safeSsid + "</span><span class='rssi'>" + String(WiFi.RSSI(i)) + " dBm</span></button>";
+  }
+  WiFi.scanDelete();
+}
+
+void handlePortalRoot() {
+  if (!webServer) return;
+  String html;
+  html.reserve(2400);
+  html = F("<!doctype html><html lang='th'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<title>ตั้งค่า Wi-Fi · LumiNode</title>"
+    "<style>"
+    "body{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:16px}"
+    ".card{max-width:420px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:20px}"
+    "h1{font-size:18px;margin:0 0 4px}p{font-size:13px;color:#475569;margin:0 0 14px}"
+    "label{display:block;font-size:12px;font-weight:600;margin:10px 0 4px}"
+    "input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}"
+    ".btn{width:100%;margin-top:14px;padding:11px;border:0;border-radius:8px;background:#0f172a;color:#fff;font-size:14px;font-weight:600}"
+    ".btn2{display:inline-block;margin-top:8px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#334155;font-size:12px;text-decoration:none}"
+    ".sub{display:flex;align-items:center;gap:6px;font-size:12px;color:#475569;margin-top:8px}"
+    ".list{display:flex;flex-direction:column;gap:6px;margin-top:14px}"
+    ".net{display:flex;justify-content:space-between;align-items:center;padding:9px 11px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;font-size:13px;text-align:left}"
+    ".rssi{font-size:11px;color:#64748b}"
+    "</style></head><body><div class='card'>"
+    "<h1>ตั้งค่า Wi-Fi · LumiNode</h1>"
+    "<p>เลือก Wi-Fi 2.4 GHz สำหรับบอร์ด ");
+  html += escapeHtml(setupApName);
+  html += F("</p><form method='POST' action='/save'>"
+    "<label>ชื่อ Wi-Fi (SSID)</label>"
+    "<input id='s' name='ssid' type='text' maxlength='32' required placeholder='แตะเลือกด้านล่างหรือพิมพ์เอง' value='");
+  html += escapeHtml(String(wifiCfg.ssid));
+  html += F("'><label>รหัสผ่าน Wi-Fi</label>"
+    "<input id='p' name='pass' type='password' maxlength='64' placeholder='เว้นว่างได้หากไม่มีรหัส'>"
+    "<div class='sub'><input type='checkbox' id='sh' onclick=\\"document.getElementById('p').type=this.checked?'text':'password'\\">"
+    "<label for='sh' style='margin:0;font-weight:400'>แสดงรหัสผ่าน</label></div>"
+    "<button class='btn' type='submit'>บันทึกและเชื่อมต่อ Wi-Fi</button></form>"
+    "<div class='list'><div style='display:flex;justify-content:space-between;align-items:center'>"
+    "<span style='font-size:12px;font-weight:600;color:#334155'>เครือข่าย 2.4 GHz ที่พบ</span>"
+    "<a class='btn2' style='margin-top:0' href='/rescan'>สแกนใหม่</a></div>");
+  html += cachedNetButtons.length() > 0 ? cachedNetButtons : "<div style='font-size:12px;color:#64748b'>ไม่พบสัญญาณ Wi-Fi กรุณากดสแกนใหม่</div>";
+  html += F("</div></div><script>function pick(s){document.getElementById('s').value=s;document.getElementById('p').focus();}</script></body></html>");
+  webServer->send(200, "text/html; charset=utf-8", html);
+}
+
+void handlePortalRescan() {
+  scanNearbyWiFiHtml();
+  if (!webServer) return;
+  webServer->sendHeader("Location", "/");
+  webServer->send(302, "text/plain", "");
+}
+
+void handlePortalSave() {
+  if (!webServer) return;
+  String newSsid = webServer->arg("ssid");
+  String newPass = webServer->arg("pass");
+  newSsid.trim();
+  if (newSsid.length() == 0 || newSsid.length() > 32 || newPass.length() > 64) {
+    webServer->send(400, "text/plain; charset=utf-8", "ชื่อ Wi-Fi ไม่ถูกต้อง");
+    return;
+  }
+  memset(wifiCfg.ssid, 0, sizeof(wifiCfg.ssid));
+  memset(wifiCfg.pass, 0, sizeof(wifiCfg.pass));
+  strncpy(wifiCfg.ssid, newSsid.c_str(), 32);
+  strncpy(wifiCfg.pass, newPass.c_str(), 64);
+  wifiCfg.bootCount = 0;
+  saveWiFiStore();
+
+  LOG_PRINTF("[SETUP] Saved Wi-Fi: %s -> restarting...\\n", wifiCfg.ssid);
+  webServer->send(200, "text/html; charset=utf-8",
+    "<!doctype html><html lang='th'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+    "<body style='font-family:system-ui,sans-serif;text-align:center;padding:40px 16px'>"
+    "<h2>บันทึกเรียบร้อย!</h2><p>บอร์ดกำลังรีสตาร์ตเพื่อเชื่อมต่อ <b>" + escapeHtml(newSsid) + "</b>...</p></body></html>");
+  delay(1200);
+  ESP.restart();
+}
+
+void startWiFiSetupPortal() {
+  if (setupPortalActive) return;
+  setupPortalActive = true;
+  setupApName = buildSetupApName();
+
+  // สแกน Wi-Fi ล่วงหน้าในโหมด STA เพื่อลดการใช้ RAM และป้องกันการค้างบนมือถือ
+  WiFi.disconnect(false);
+  WiFi.mode(WIFI_STA);
+  delay(100);
+  scanNearbyWiFiHtml();
+
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(setupApName.c_str(), SETUP_AP_PASSWORD);
+  delay(200);
+
+  IPAddress apIP = WiFi.softAPIP();
+  if (!dnsServer) dnsServer = new DNSServer();
+  dnsServer->start(53, "*", apIP);
+
+  if (!webServer) webServer = new ESP8266WebServer(80);
+  webServer->on("/", HTTP_GET, handlePortalRoot);
+  webServer->on("/rescan", HTTP_GET, handlePortalRescan);
+  webServer->on("/generate_204", HTTP_GET, handlePortalRoot);
+  webServer->on("/hotspot-detect.html", HTTP_GET, handlePortalRoot);
+  webServer->on("/save", HTTP_POST, handlePortalSave);
+  webServer->onNotFound(handlePortalRoot);
+  webServer->begin();
+
+  portalStartMs = millis();
+
+  LOG_PRINTLN("========================================");
+  LOG_PRINTLN("[SETUP] Wi-Fi Config Portal READY");
+  LOG_PRINT("[SETUP] SSID: "); LOG_PRINTLN(setupApName);
+  LOG_PRINT("[SETUP] PASS: "); LOG_PRINTLN(SETUP_AP_PASSWORD);
+  LOG_PRINT("[SETUP] OPEN: http://"); LOG_PRINTLN(apIP.toString());
+  LOG_PRINTLN("========================================");
+}
+
+bool connectWiFi(unsigned long timeoutMs = 18000) {
+  if (strlen(wifiCfg.ssid) == 0) {
+    LOG_PRINTLN("[WIFI] ยังไม่ได้ตั้งค่า Wi-Fi -> เปิดโหมดตั้งค่าผ่านมือถือ");
+    return false;
+  }
+
+  LOG_PRINTF("[WIFI] Connecting to %s ", wifiCfg.ssid);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(wifiCfg.ssid, wifiCfg.pass);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(false);
+
+  unsigned long start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < timeoutMs) {
+    delay(500);
+    LOG_PRINT(".");
+    if (bootFlagPendingClear && millis() > 4000) {
+      bootFlagPendingClear = false;
+      wifiCfg.bootCount = 0;
+      saveWiFiStore();
+    }
+  }
+  LOG_PRINTLN("");
+
+  if (WiFi.status() == WL_CONNECTED) {
+    LOG_PRINTF("[WIFI] Connected! IP=%s RSSI=%d dBm\\n",
+               WiFi.localIP().toString().c_str(), WiFi.RSSI());
+    configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
+    return true;
+  }
+
+  LOG_PRINTF("[WIFI] Failed! status=%d\\n", (int)WiFi.status());
+  return false;
+}
+
+String buildBaseDocsPath() {
+  return String("projects/")
+    + FIREBASE_PROJECT_ID
+    + "/databases/"
+    + FIRESTORE_DB_ID
+    + "/documents";
+}
+
+bool refreshFirebaseIdToken() {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (strlen(FIREBASE_REFRESH_TOKEN) == 0 ||
+      strcmp(FIREBASE_REFRESH_TOKEN, "YOUR_FIREBASE_REFRESH_TOKEN") == 0) {
+    LOG_PRINTLN("[AUTH] WARNING: ยังไม่ได้ใส่ FIREBASE_REFRESH_TOKEN (กดปุ่มดึง Token ในหน้าเว็บแอป)");
+    return false;
+  }
+
+  std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
+  client->setInsecure();
+  client->setBufferSizes(1024, 512);
+
+  HTTPClient https;
+  String url = String("https://securetoken.googleapis.com/v1/token?key=") + FIREBASE_API_KEY;
+  if (!https.begin(*client, url)) {
+    LOG_PRINTLN("[AUTH] HTTP begin failed");
+    return false;
+  }
+  https.addHeader("Content-Type", "application/x-www-form-urlencoded");
+
+  String body = String("grant_type=refresh_token&refresh_token=") + FIREBASE_REFRESH_TOKEN;
+  int httpCode = https.POST(body);
+  if (httpCode == HTTP_CODE_OK) {
+    String resp = https.getString();
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, resp);
+    if (!err) {
+      const char* newToken = doc["id_token"] | "";
+      int expiresInSec = atoi(doc["expires_in"] | "3600");
+      if (strlen(newToken) > 0) {
+        idToken = String(newToken);
+        // ต่ออายุล่วงหน้า 5 นาทีก่อนหมดอายุ
+        unsigned long validMs = (expiresInSec > 300 ? (unsigned long)(expiresInSec - 300) : 60UL) * 1000UL;
+        tokenExpiresAtMs = millis() + validMs;
+        LOG_PRINTF("[AUTH] Token refreshed OK (expires in %ds)\\n", expiresInSec);
+        https.end();
+        return true;
+      }
+    } else {
+      LOG_PRINTF("[AUTH] JSON parse error: %s\\n", err.c_str());
+    }
+  } else {
+    LOG_PRINTF("[AUTH] Refresh failed HTTP %d: %s\\n", httpCode, https.getString().c_str());
+  }
+  https.end();
+  return false;
+}
+
+bool ensureValidToken() {
+  if (idToken.length() == 0 || (long)(millis() - tokenExpiresAtMs) >= 0) {
+    return refreshFirebaseIdToken();
+  }
+  return true;
+}
+
+void pollPinStatesFromFirestore() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!ensureValidToken()) return;
+
+  std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
+  client->setInsecure(); // สำหรับการใช้งานจริงแนะนำให้ใส่ Root CA Certificate
+  client->setBufferSizes(2048, 512);
+
+  HTTPClient https;
+  String url = String("https://firestore.googleapis.com/v1/")
+    + buildBaseDocsPath()
+    + "/devices/"
+    + DEVICE_ID
+    + ":runQuery";
+
+  if (!https.begin(*client, url)) {
+    LOG_PRINTLN("[POLL] HTTP begin failed");
+    return;
+  }
+  https.addHeader("Content-Type", "application/json");
+  https.addHeader("Authorization", "Bearer " + idToken);
+
+  // ใช้ structuredQuery กรอง ownerId ให้ตรงกับ Firestore Security Rules
+  JsonDocument reqDoc;
+  JsonObject sq = reqDoc["structuredQuery"].to<JsonObject>();
+  sq["from"][0]["collectionId"] = "pins";
+  JsonArray selFields = sq["select"]["fields"].to<JsonArray>();
+  selFields.add<JsonObject>()["fieldPath"] = "pinKey";
+  selFields.add<JsonObject>()["fieldPath"] = "state";
+  selFields.add<JsonObject>()["fieldPath"] = "brightness";
+  JsonObject ff = sq["where"]["fieldFilter"].to<JsonObject>();
+  ff["field"]["fieldPath"] = "ownerId";
+  ff["op"] = "EQUAL";
+  ff["value"]["stringValue"] = FIREBASE_OWNER_UID;
+  sq["limit"] = 20;
+
+  String reqBody;
+  serializeJson(reqDoc, reqBody);
+
+  int httpCode = https.POST(reqBody);
+  if (httpCode == HTTP_CODE_OK) {
+    String payload = https.getString();
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, payload);
+    if (!err) {
+      JsonArray rows = doc.as<JsonArray>();
+      int matched = 0;
+      for (JsonObject row : rows) {
+        if (!row["document"].is<JsonObject>()) continue;
+        matched++;
+        JsonObject fields = row["document"]["fields"];
+        const char* pinKey = fields["pinKey"]["stringValue"] | "";
+        bool state = fields["state"]["booleanValue"] | false;
+        int brightness = 100;
+        if (fields["brightness"]["integerValue"].is<const char*>()) {
+          brightness = atoi(fields["brightness"]["integerValue"].as<const char*>());
+        } else if (fields["brightness"]["doubleValue"].is<double>()) {
+          brightness = (int)fields["brightness"]["doubleValue"].as<double>();
+        }
+
+        for (size_t i = 0; i < CHANNEL_COUNT; i++) {
+          if (strcmp(channels[i].key, pinKey) == 0) {
+            if (channels[i].currentState != state || channels[i].brightness != brightness) {
+              channels[i].currentState = state;
+              channels[i].brightness = constrain(brightness, 0, 100);
+              applyHardwareOutput(channels[i]);
+              LOG_PRINTF("[PIN] %s -> %s (%u%%)\\n",
+                         channels[i].key,
+                         channels[i].currentState ? "ON" : "OFF",
+                         channels[i].brightness);
+            }
+          }
+        }
+      }
+      LOG_PRINTF("[POLL] HTTP 200 OK (%d pins)\\n", matched);
+    } else {
+      LOG_PRINTF("[POLL] JSON parse error: %s\\n", err.c_str());
+    }
+  } else if (httpCode == 401 || httpCode == 403) {
+    LOG_PRINTF("[POLL] HTTP %d -> กำลังขอ Token ใหม่ (%s)\\n", httpCode, https.getString().c_str());
+    idToken = "";
+    refreshFirebaseIdToken();
+  } else if (httpCode > 0) {
+    LOG_PRINTF("[POLL] HTTP %d: %s\\n", httpCode, https.getString().c_str());
+  } else {
+    LOG_PRINTF("[POLL] Request error: %s\\n", https.errorToString(httpCode).c_str());
+  }
+  https.end();
+}
+
+void sendDeviceHeartbeat() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!ensureValidToken()) return;
+
+  int adcVal = analogRead(A0);
+  int rssi = WiFi.RSSI();
+  String ip = WiFi.localIP().toString();
+
+  std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
+  client->setInsecure();
+  client->setBufferSizes(1024, 512);
+
+  HTTPClient https;
+  String url = String("https://firestore.googleapis.com/v1/")
+    + buildBaseDocsPath()
+    + ":commit";
+
+  if (!https.begin(*client, url)) return;
+  https.addHeader("Content-Type", "application/json");
+  https.addHeader("Authorization", "Bearer " + idToken);
+
+  // ใช้ :commit + REQUEST_TIME เพื่ออัปเดต updatedAt และ lastSeenAt ตาม Firestore Rules
+  JsonDocument body;
+  JsonObject writeObj = body["writes"][0].to<JsonObject>();
+  writeObj["update"]["name"] = buildBaseDocsPath() + "/devices/" + DEVICE_ID;
+  writeObj["update"]["fields"]["ipAddress"]["stringValue"] = ip;
+  writeObj["update"]["fields"]["wifiRssi"]["integerValue"] = String(rssi);
+  writeObj["update"]["fields"]["adcValue"]["integerValue"] = String(adcVal);
+  writeObj["update"]["fields"]["isOnline"]["booleanValue"] = true;
+
+  JsonArray mask = writeObj["updateMask"]["fieldPaths"].to<JsonArray>();
+  mask.add("ipAddress");
+  mask.add("wifiRssi");
+  mask.add("adcValue");
+  mask.add("isOnline");
+
+  JsonArray transforms = writeObj["updateTransforms"].to<JsonArray>();
+  JsonObject t1 = transforms.add<JsonObject>();
+  t1["fieldPath"] = "updatedAt";
+  t1["setToServerValue"] = "REQUEST_TIME";
+  JsonObject t2 = transforms.add<JsonObject>();
+  t2["fieldPath"] = "lastSeenAt";
+  t2["setToServerValue"] = "REQUEST_TIME";
+
+  String jsonOut;
+  serializeJson(body, jsonOut);
+  int httpCode = https.POST(jsonOut);
+  LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | RSSI=%d dBm\\n", httpCode, adcVal, rssi);
+  https.end();
+}
+
+void checkLocalSchedules() {
+  if (SCHEDULE_COUNT == 0) return;
+  time_t now = time(nullptr);
+  if (now < 1700000000) return; // รอเวลา NTP ซิงค์
+
+  struct tm *t = localtime(&now);
+  for (size_t i = 0; i < SCHEDULE_COUNT; i++) {
+    LocalSchedule &sc = schedules[i];
+    bool dayMatch = (sc.daysMask & (1 << t->tm_wday)) != 0;
+    if (dayMatch && t->tm_hour == sc.hour && t->tm_min == sc.minute && sc.lastRunDay != t->tm_yday) {
+      sc.lastRunDay = t->tm_yday;
+      LOG_PRINTF("[SCHEDULE] Running %02d:%02d pin=%s action=%s\\n",
+                 sc.hour, sc.minute, sc.pinKey, sc.action);
+      for (size_t c = 0; c < CHANNEL_COUNT; c++) {
+        if (strcmp(sc.pinKey, "ALL") == 0 || strcmp(channels[c].key, sc.pinKey) == 0) {
+          if (strcmp(sc.action, "OFF") == 0) {
+            channels[c].currentState = false;
+          } else {
+            channels[c].currentState = true;
+            if (strcmp(sc.action, "PWM") == 0) {
+              channels[c].brightness = sc.brightness;
+            }
+          }
+          applyHardwareOutput(channels[c]);
+        }
+      }
+    }
+  }
+}
+
+void setup() {
+#if USE_SERIAL_LOG
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\\n[LumiNode] Booting ESP8266...");
+#else
+  // ปิดการใช้งาน Serial เพราะมีการเปิดใช้ขา RX (GPIO3) หรือ TX (GPIO1)
+#endif
+  initAllPins();
+  loadWiFiStore();
+
+  // Triple-Reset Detector: กดปุ่ม RST 3 ครั้งติดกันเพื่อบังคับเข้าหน้าตั้งค่า Wi-Fi
+  wifiCfg.bootCount++;
+  if (wifiCfg.bootCount >= 3) {
+    LOG_PRINTLN("[SETUP] Triple reset detected -> Opening Wi-Fi Setup Portal");
+    wifiCfg.bootCount = 0;
+    saveWiFiStore();
+    startWiFiSetupPortal();
+    return;
+  }
+  saveWiFiStore();
+  bootFlagPendingClear = true;
+
+  if (!connectWiFi(18000)) {
+    // เมื่อย้ายไปที่อื่นและหา Wi-Fi เดิมไม่เจอ จะเปิดหน้าตั้งค่า Wi-Fi ให้อัตโนมัติ
+    wifiCfg.bootCount = 0;
+    saveWiFiStore();
+    startWiFiSetupPortal();
+    return;
+  }
+
+  refreshFirebaseIdToken();
+}
+
+void loop() {
+  if (bootFlagPendingClear && millis() > 4000) {
+    bootFlagPendingClear = false;
+    wifiCfg.bootCount = 0;
+    saveWiFiStore();
+  }
+
+  if (setupPortalActive) {
+    if (dnsServer) dnsServer->processNextRequest();
+    if (webServer) webServer->handleClient();
+    checkLocalSchedules();
+    // หากมี Wi-Fi เดิมบันทึกไว้และไม่มีมือถือเกาะอยู่ ให้ลองต่อใหม่อีกครั้งทุก 3 นาที
+    if (strlen(wifiCfg.ssid) > 0 &&
+        WiFi.softAPgetStationNum() == 0 &&
+        millis() - portalStartMs >= 180000UL) {
+      LOG_PRINTLN("[SETUP] Retrying saved Wi-Fi...");
+      ESP.restart();
+    }
+    yield();
+    return;
+  }
+
+  if (WiFi.status() != WL_CONNECTED) {
+    static unsigned long lastRetryMs = 0;
+    static uint8_t retryCount = 0;
+    if (millis() - lastRetryMs >= 10000) {
+      lastRetryMs = millis();
+      retryCount++;
+      LOG_PRINTF("[WIFI] Reconnecting (%u/6)...\\n", retryCount);
+      if (connectWiFi(10000)) {
+        retryCount = 0;
+      } else if (retryCount >= 6) {
+        retryCount = 0;
+        startWiFiSetupPortal();
+        return;
+      }
+    }
+    checkLocalSchedules();
+    yield();
+    return;
+  }
+
+  unsigned long now = millis();
+  if (now - lastPollMs >= POLL_INTERVAL_MS) {
+    lastPollMs = now;
+    pollPinStatesFromFirestore();
+  }
+
+  if (now - lastHeartbeatMs >= HEARTBEAT_INTERVAL_MS) {
+    lastHeartbeatMs = now;
+    sendDeviceHeartbeat();
+  }
+
+  checkLocalSchedules();
+  yield();
+}
+`;
+}
+
+export const GITHUB_WORKFLOW_YAML = `name: Deploy LumiNode to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Vite SPA
+        run: npm run build
+        env:
+          VITE_BASE_PATH: /YOUR_REPO_NAME/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: \${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+`;
+
+export const GIT_COMMANDS_SNIPPET = `# 1. สร้าง Repository บน GitHub แล้วรันคำสั่งนี้ในโฟลเดอร์โปรเจกต์
+git init
+git add .
+git commit -m "Initial commit: LumiNode ESP8266 Smart Light Control"
+git branch -M main
+git remote add origin https://github.com/<USERNAME>/<REPO_NAME>.git
+git push -u origin main
+
+# 2. เข้า GitHub Repository -> Settings -> Pages
+#    เปลี่ยน Source เป็น "GitHub Actions"
+# 3. เข้า Firebase Console -> Authentication -> Settings -> Authorized domains
+#    เพิ่มโดเมน: <USERNAME>.github.io
+`;
+
+export const APK_WORKFLOW_YAML = `name: Build Android APK (TWA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_url:
+        description: "Full HTTPS URL to manifest.webmanifest (e.g. https://<user>.github.io/<repo>/manifest.webmanifest)"
+        required: true
+        type: string
+      package_id:
+        description: "Android package ID (lowercase, dot-separated)"
+        required: false
+        default: "app.luminode.esp8266"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools & Platform
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Install Bubblewrap CLI
+        run: npm install -g @bubblewrap/cli
+
+      - name: Generate signing keystore
+        run: |
+          keytool -genkeypair -v \\
+            -keystore android.keystore \\
+            -alias luminode \\
+            -keyalg RSA -keysize 2048 -validity 10000 \\
+            -storepass luminode2026 -keypass luminode2026 \\
+            -dname "CN=LumiNode, OU=IoT, O=LumiNode, L=Bangkok, S=BKK, C=TH"
+          echo "SHA256 Fingerprint (for Digital Asset Links):"
+          keytool -list -v -keystore android.keystore -alias luminode -storepass luminode2026 | grep "SHA256:"
+
+      - name: Initialize TWA project from Web App Manifest
+        env:
+          MANIFEST_URL: \${{ inputs.manifest_url }}
+          PACKAGE_ID: \${{ inputs.package_id }}
+        run: |
+          mkdir -p twa && cd twa
+          cat <<EOF > twa-manifest.json
+          {
+            "packageId": "\${PACKAGE_ID}",
+            "host": "$(echo "\${MANIFEST_URL}" | sed -E 's|^https?://([^/]+)/.*|\\1|')",
+            "name": "LumiNode ESP8266",
+            "launcherName": "LumiNode",
+            "display": "standalone",
+            "themeColor": "#0F172A",
+            "navigationColor": "#0F172A",
+            "backgroundColor": "#141C2F",
+            "enableNotifications": false,
+            "startUrl": "$(echo "\${MANIFEST_URL}" | sed -E 's|^https?://[^/]+(/.*)manifest\\.webmanifest$|\\1|')",
+            "iconUrl": "$(echo "\${MANIFEST_URL}" | sed -E 's|manifest\\.webmanifest$|pwa-512x512.png|')",
+            "maskableIconUrl": "$(echo "\${MANIFEST_URL}" | sed -E 's|manifest\\.webmanifest$|pwa-maskable-512x512.png|')",
+            "splashScreenFadeOutDuration": 300,
+            "signingKey": {
+              "path": "../android.keystore",
+              "alias": "luminode"
+            },
+            "appVersionName": "1.0.0",
+            "appVersionCode": 1,
+            "shortcuts": [],
+            "generatorApp": "bubblewrap-cli",
+            "webManifestUrl": "\${MANIFEST_URL}",
+            "fallbackType": "customtabs",
+            "enableSiteSettingsShortcut": true,
+            "isChromeOSOnly": false,
+            "isMetaQuest": false,
+            "orientation": "portrait-primary"
+          }
+          EOF
+          yes | bubblewrap update --skipVersionUpgrade
+          BUBBLEWRAP_KEYSTORE_PASSWORD=luminode2026 \\
+          BUBBLEWRAP_KEY_PASSWORD=luminode2026 \\
+          bubblewrap build --skipPwaValidation
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: luminode-android-apk
+          path: twa/app-release-signed.apk
+`;
+

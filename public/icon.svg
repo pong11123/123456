@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <g transform="translate(256, 256)">
+    <!-- Subtle outer ring -->
+    <circle cx="0" cy="-12" r="138" fill="none" stroke="#1e293b" stroke-width="10"/>
+    <!-- Warm glow behind bulb -->
+    <circle cx="0" cy="-24" r="96" fill="#f59e0b" fill-opacity="0.18"/>
+    <!-- Bulb glass dome -->
+    <path d="M0 -132 C-66 -132 -106 -84 -106 -24 C-106 18 -80 50 -58 76 C-46 90 -42 104 -42 118 L42 118 C42 104 46 90 58 76 C80 50 106 18 106 -24 C106 -84 66 -132 0 -132 Z" fill="#f59e0b"/>
+    <!-- Inner filament/node mark -->
+    <circle cx="0" cy="-28" r="22" fill="#0f172a"/>
+    <line x1="0" y1="-6" x2="0" y2="118" stroke="#0f172a" stroke-width="14" stroke-linecap="round"/>
+    <line x1="-38" y1="-66" x2="-15" y2="-43" stroke="#0f172a" stroke-width="12" stroke-linecap="round"/>
+    <line x1="38" y1="-66" x2="15" y2="-43" stroke="#0f172a" stroke-width="12" stroke-linecap="round"/>
+    <!-- Lamp base -->
+    <rect x="-46" y="128" width="92" height="22" rx="11" fill="#e2e8f0"/>
+    <rect x="-32" y="160" width="64" height="20" rx="10" fill="#94a3b8"/>
+  </g>
+</svg>

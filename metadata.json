@@ -1,0 +1,6 @@
+{
+  "name": "LumiNode ESP8266 Smart Light Control",
+  "description": "ระบบควบคุมไฟอัจฉริยะ ESP8266 ครบทุกขา GPIO เชื่อมต่อ Firebase Firestore แบบเรียลไทม์ พร้อมประวัติการทำงาน ตั้งเวลาอัตโนมัติ โค้ดเฟิร์มแวร์ และคู่มือ GitHub Hosting",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

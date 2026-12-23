@@ -1,0 +1,395 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Primitive Helpers ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isDeviceOwner(deviceId) {
+      return exists(/databases/$(database)/documents/devices/$(deviceId))
+        && get(/databases/$(database)/documents/devices/$(deviceId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidPinKey(key) {
+      return key in ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX', 'A0'];
+    }
+
+    function isValidSchedulePinKey(key) {
+      return key in ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX', 'ALL'];
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'electricityRate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'electricityRate', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isStr(data.displayName, 1, 100)
+        && isStr(data.email, 3, 200)
+        && isNumRange(data.electricityRate, 0, 50)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDevice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'location', 'boardType', 'ipAddress',
+          'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue',
+          'notes', 'createdAt', 'updatedAt', 'lastSeenAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'location', 'boardType', 'ipAddress',
+          'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue',
+          'notes', 'createdAt', 'updatedAt', 'lastSeenAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isStr(data.name, 1, 80)
+        && isStr(data.location, 0, 80)
+        && data.boardType in ['nodemcu_v2', 'nodemcu_v3', 'wemos_d1_mini', 'esp12f']
+        && isStr(data.ipAddress, 0, 45)
+        && isNumRange(data.wifiRssi, -120, 0)
+        && isStr(data.firmwareVersion, 0, 32)
+        && data.isOnline is bool
+        && isNumRange(data.adcValue, 0, 1024)
+        && isStr(data.notes, 0, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidPinChannel(data, deviceId) {
+      return data.keys().hasAll([
+          'ownerId', 'deviceId', 'pinKey', 'gpio', 'name', 'room',
+          'mode', 'activeLogic', 'bootState', 'state', 'brightness',
+          'wattage', 'locked', 'safetyTier', 'iconType', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'deviceId', 'pinKey', 'gpio', 'name', 'room',
+          'mode', 'activeLogic', 'bootState', 'state', 'brightness',
+          'wattage', 'locked', 'safetyTier', 'iconType', 'sortOrder',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.deviceId == deviceId
+        && isValidId(data.deviceId)
+        && isValidPinKey(data.pinKey)
+        && isNumRange(data.gpio, 0, 17)
+        && isStr(data.name, 1, 60)
+        && isStr(data.room, 1, 40)
+        && data.mode in ['OUTPUT', 'PWM', 'INPUT_ADC', 'DISABLED']
+        && data.activeLogic in ['ACTIVE_LOW', 'ACTIVE_HIGH']
+        && data.bootState in ['OFF', 'ON', 'RESTORE']
+        && data.state is bool
+        && isNumRange(data.brightness, 0, 100)
+        && isNumRange(data.wattage, 0, 5000)
+        && data.locked is bool
+        && data.safetyTier in ['SAFE', 'CAUTION', 'SERIAL', 'ANALOG']
+        && data.iconType in ['bulb', 'ceiling', 'strip', 'outdoor', 'fan', 'socket', 'pump', 'sensor']
+        && isNumRange(data.sortOrder, 0, 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduleRule(data, deviceId) {
+      return data.keys().hasAll([
+          'ownerId', 'deviceId', 'title', 'pinKey', 'action',
+          'brightness', 'hour', 'minute', 'days', 'enabled',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'deviceId', 'title', 'pinKey', 'action',
+          'brightness', 'hour', 'minute', 'days', 'enabled',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.deviceId == deviceId
+        && isValidId(data.deviceId)
+        && isStr(data.title, 1, 80)
+        && isValidSchedulePinKey(data.pinKey)
+        && data.action in ['ON', 'OFF', 'PWM']
+        && isNumRange(data.brightness, 0, 100)
+        && isNumRange(data.hour, 0, 23)
+        && isNumRange(data.minute, 0, 59)
+        && data.days is list
+        && data.days.size() >= 1
+        && data.days.size() <= 7
+        && data.days.hasOnly([0, 1, 2, 3, 4, 5, 6])
+        && data.enabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLightingScene(data, deviceId) {
+      return data.keys().hasAll([
+          'ownerId', 'deviceId', 'name', 'description',
+          'presetType', 'targetStates', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'deviceId', 'name', 'description',
+          'presetType', 'targetStates', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.deviceId == deviceId
+        && isValidId(data.deviceId)
+        && isStr(data.name, 1, 60)
+        && isStr(data.description, 0, 160)
+        && data.presetType in ['custom', 'home', 'sleep', 'away', 'night']
+        && data.targetStates is map
+        && data.targetStates.size() <= 11
+        && data.targetStates.keys().hasOnly(['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, deviceId) {
+      return data.keys().hasAll([
+          'ownerId', 'deviceId', 'pinKey', 'pinName', 'action',
+          'source', 'previousValue', 'newValue', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'deviceId', 'pinKey', 'pinName', 'action',
+          'source', 'previousValue', 'newValue', 'note', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.deviceId == deviceId
+        && isValidId(data.deviceId)
+        && isStr(data.pinKey, 1, 16)
+        && isStr(data.pinName, 1, 80)
+        && data.action in ['ON', 'OFF', 'PWM', 'CONFIG', 'SCENE', 'SCHEDULE', 'LOCK', 'UNLOCK', 'MASTER_ON', 'MASTER_OFF']
+        && data.source in ['web', 'schedule', 'scene', 'device']
+        && isStr(data.previousValue, 0, 40)
+        && isStr(data.newValue, 0, 40)
+        && isStr(data.note, 0, 160)
+        && data.createdAt is timestamp;
+    }
+
+    // ---------- /users/{userId} (PII strictly owner-only) ----------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'electricityRate', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['electricityRate', 'updatedAt'])
+        );
+      allow delete: if false;
+    }
+
+    // ---------- /devices/{deviceId} ----------
+    match /devices/{deviceId} {
+      allow get: if isSignedIn() && isValidId(deviceId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(deviceId)
+        && isValidDevice(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastSeenAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(deviceId)
+        && isValidDevice(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit device metadata
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'boardType', 'notes', 'updatedAt'])
+          // Action: Simulate/Sync telemetry heartbeat
+          || incoming().diff(existing()).affectedKeys().hasOnly(['ipAddress', 'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue', 'lastSeenAt', 'updatedAt'])
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(deviceId)
+        && existing().ownerId == request.auth.uid;
+
+      // ---------- /devices/{deviceId}/pins/{pinId} ----------
+      match /pins/{pinId} {
+        allow get: if isSignedIn()
+          && isValidId(deviceId)
+          && isValidId(pinId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow create: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(pinId)
+          && isValidPinChannel(incoming(), deviceId)
+          && incoming().pinKey == pinId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isDeviceOwner(deviceId);
+        allow update: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(pinId)
+          && isValidPinChannel(incoming(), deviceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().pinKey == existing().pinKey
+          && incoming().gpio == existing().gpio
+          && incoming().safetyTier == existing().safetyTier
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isDeviceOwner(deviceId)
+          && (
+            // Action: Toggle state / brightness (only when unlocked)
+            (!existing().locked && incoming().diff(existing()).affectedKeys().hasOnly(['state', 'brightness', 'updatedAt']))
+            // Action: Lock / Unlock pin safety guard
+            || incoming().diff(existing()).affectedKeys().hasOnly(['locked', 'updatedAt'])
+            // Action: Update pin configuration
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'room', 'mode', 'activeLogic', 'bootState', 'wattage', 'iconType', 'state', 'brightness', 'updatedAt'])
+          );
+        allow delete: if false;
+      }
+
+      // ---------- /devices/{deviceId}/schedules/{scheduleId} ----------
+      match /schedules/{scheduleId} {
+        allow get: if isSignedIn()
+          && isValidId(deviceId)
+          && isValidId(scheduleId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow create: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(scheduleId)
+          && isValidScheduleRule(incoming(), deviceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isDeviceOwner(deviceId);
+        allow update: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(scheduleId)
+          && isValidScheduleRule(incoming(), deviceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isDeviceOwner(deviceId)
+          && (
+            // Action: Enable / disable rule
+            incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt'])
+            // Action: Edit full rule
+            || incoming().diff(existing()).affectedKeys().hasOnly(['title', 'pinKey', 'action', 'brightness', 'hour', 'minute', 'days', 'enabled', 'updatedAt'])
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(scheduleId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+      }
+
+      // ---------- /devices/{deviceId}/scenes/{sceneId} ----------
+      match /scenes/{sceneId} {
+        allow get: if isSignedIn()
+          && isValidId(deviceId)
+          && isValidId(sceneId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow create: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(sceneId)
+          && isValidLightingScene(incoming(), deviceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isDeviceOwner(deviceId);
+        allow update: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(sceneId)
+          && isValidLightingScene(incoming(), deviceId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceId == existing().deviceId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isDeviceOwner(deviceId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'presetType', 'targetStates', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(sceneId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+      }
+
+      // ---------- /devices/{deviceId}/logs/{logId} (Immutable audit trail) ----------
+      match /logs/{logId} {
+        allow get: if isSignedIn()
+          && isValidId(deviceId)
+          && isValidId(logId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+        allow create: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(logId)
+          && isValidActivityLog(incoming(), deviceId)
+          && incoming().createdAt == request.time
+          && isDeviceOwner(deviceId);
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(logId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
+      }
+    }
+  }
+}
