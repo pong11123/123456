@@ -66,6 +66,11 @@ export function generateEsp8266Firmware(
 #define DHTPIN ${dhtGpio}
 #define DHTTYPE DHT22
 DHT dht(DHTPIN, DHTTYPE);
+float lastTempC = NAN;
+float lastHumPct = NAN;
+bool hasValidDht = false;
+unsigned long lastDhtReadMs = 0;
+unsigned long lastDhtOkMs = 0;
 `
     : '';
 
@@ -603,12 +608,10 @@ void sendDeviceHeartbeat() {
   mask.add("wifiRssi");
   mask.add("adcValue");
   mask.add("isOnline");
-${dhtEnabled ? `  float tempC = dht.readTemperature();
-  float humPct = dht.readHumidity();
-  bool hasDht = !isnan(tempC) && !isnan(humPct) && tempC >= -40.0f && tempC <= 80.0f && humPct >= 0.0f && humPct <= 100.0f;
-  if (hasDht) {
-    double tRounded = round(tempC * 10.0) / 10.0;
-    double hRounded = round(humPct * 10.0) / 10.0;
+${dhtEnabled ? `  bool sendDht = hasValidDht && (millis() - lastDhtOkMs < 120000UL);
+  if (sendDht) {
+    double tRounded = round(lastTempC * 10.0) / 10.0;
+    double hRounded = round(lastHumPct * 10.0) / 10.0;
     writeObj["update"]["fields"]["temperatureC"]["doubleValue"] = tRounded;
     writeObj["update"]["fields"]["humidityPct"]["doubleValue"] = hRounded;
     mask.add("temperatureC");
@@ -626,13 +629,31 @@ ${dhtEnabled ? `  float tempC = dht.readTemperature();
   String jsonOut;
   serializeJson(body, jsonOut);
   int httpCode = https.POST(jsonOut);
-${dhtEnabled ? `  if (hasDht) {
-    LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | T=%.1fC | H=%.1f%% | RSSI=%d dBm\\n", httpCode, adcVal, tempC, humPct, rssi);
+${dhtEnabled ? `  if (sendDht) {
+    LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | T=%.1fC | H=%.1f%% | RSSI=%d dBm\\n", httpCode, adcVal, lastTempC, lastHumPct, rssi);
   } else {
-    LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | DHT22=N/A | RSSI=%d dBm\\n", httpCode, adcVal, rssi);
+    LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | DHT22=N/A (pin ${selectedDhtKey}/GPIO${dhtGpio}) | RSSI=%d dBm\\n", httpCode, adcVal, rssi);
   }` : `  LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | RSSI=%d dBm\\n", httpCode, adcVal, rssi);`}
   https.end();
 }
+
+${dhtEnabled ? `void pollDht22Sensor() {
+  unsigned long now = millis();
+  if (now - lastDhtReadMs < 4000UL) return;
+  lastDhtReadMs = now;
+  float t = dht.readTemperature();
+  float h = dht.readHumidity();
+  if (!isnan(t) && !isnan(h) && t >= -40.0f && t <= 80.0f && h >= 0.0f && h <= 100.0f) {
+    lastTempC = t;
+    lastHumPct = h;
+    hasValidDht = true;
+    lastDhtOkMs = now;
+    LOG_PRINTF("[DHT22] OK ${selectedDhtKey}(GPIO%d) T=%.1fC H=%.1f%%\\n", DHTPIN, t, h);
+  } else {
+    LOG_PRINTF("[DHT22] Read NaN on ${selectedDhtKey}(GPIO%d) - check +/out/- wiring\\n", DHTPIN);
+  }
+}
+` : ''}
 
 void checkLocalSchedules() {
   if (SCHEDULE_COUNT == 0) return;
@@ -741,7 +762,7 @@ void loop() {
   }
 
   unsigned long now = millis();
-  if (now - lastPollMs >= POLL_INTERVAL_MS) {
+${dhtEnabled ? `  pollDht22Sensor();\n` : ''}  if (now - lastPollMs >= POLL_INTERVAL_MS) {
     lastPollMs = now;
     pollPinStatesFromFirestore();
   }

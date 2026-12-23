@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Copy,
   Check,
@@ -79,6 +79,13 @@ export function FirmwareView({
       ? device.dhtPinKey
       : recommendedUnusedPin
   );
+  useEffect(() => {
+    setDhtPinDraft(
+      device.dhtPinKey && device.dhtPinKey !== 'NONE'
+        ? device.dhtPinKey
+        : recommendedUnusedPin
+    );
+  }, [device.id, device.dhtPinKey, recommendedUnusedPin]);
   const [savingDht, setSavingDht] = useState(false);
   const [dhtMessage, setDhtMessage] = useState<string | null>(null);
 
@@ -374,10 +381,17 @@ export function FirmwareView({
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
-              <span className="font-mono text-xs text-slate-300">
-                luminode_{device.id}.ino
-              </span>
+            <div className="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="font-mono text-xs text-slate-300">
+                  luminode_{device.id}.ino
+                </span>
+                {dhtPinDraft !== 'NONE' && (
+                  <span className="font-mono text-[11px] text-amber-300">
+                    · DHT22: {dhtPinDraft} (GPIO{pins.find((p) => p.pinKey === dhtPinDraft)?.gpio ?? ''})
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
