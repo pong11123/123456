@@ -246,8 +246,8 @@ export function getWifiQualityLabel(rssi: number): string {
   return 'สัญญาณอ่อน';
 }
 
-// บอร์ดส่ง Heartbeat ทุก 30 วินาที → หากเงียบเกิน 90 วินาทีถือว่าออฟไลน์
-export const DEVICE_ONLINE_TIMEOUT_MS = 90_000;
+// บอร์ดส่ง Heartbeat ทุก 60 วินาที → หากเงียบเกิน 180 วินาทีถือว่าออฟไลน์
+export const DEVICE_ONLINE_TIMEOUT_MS = 180_000;
 
 export function getLastSeenMillis(
   lastSeenAt?: { toMillis?: () => number; seconds?: number } | null

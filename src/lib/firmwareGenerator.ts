@@ -112,7 +112,7 @@ unsigned long lastDhtOkMs = 0;
 unsigned long lastThermoSyncMs = 0;
 unsigned long lastFanSwitchMs = 0;
 unsigned long lastHeaterSwitchMs = 0;
-const unsigned long THERMO_SYNC_INTERVAL_MS = 15000UL;
+const unsigned long THERMO_SYNC_INTERVAL_MS = 120000UL; // ซิงค์ค่าควบคุมอุณหภูมิทุก 2 นาที (ประหยัดโควต้า Firestore)
 `
     : '';
 
@@ -213,8 +213,30 @@ const size_t SCHEDULE_COUNT = ${enabledSchedules.length > 0 ? 'sizeof(schedules)
 
 unsigned long lastPollMs = 0;
 unsigned long lastHeartbeatMs = 0;
-const unsigned long POLL_INTERVAL_MS = 2500;       // ดึงสถานะทุก 2.5 วินาที
-const unsigned long HEARTBEAT_INTERVAL_MS = 30000; // ส่ง RSSI/IP/A0 ทุก 30 วินาที
+unsigned long quotaPauseUntilMs = 0;
+unsigned long quotaBackoffMs = 60000UL;
+// ปรับช่วงเวลาให้ประหยัดโควต้า Firebase ฟรี (50,000 reads/วัน):
+// 60 วินาที × 11 ขา ≈ 15,840 reads/วัน ต่อ 1 บอร์ด (ลดลงกว่า 95% จากเดิม 2.5 วินาที ≈ 400,000+ reads/วัน)
+const unsigned long POLL_INTERVAL_MS = 60000UL;       // ดึงสถานะขา GPIO ทุก 60 วินาที (ถ้าใช้ 1 บอร์ดและต้องการไวขึ้นปรับเป็น 30000UL ได้)
+const unsigned long HEARTBEAT_INTERVAL_MS = 60000UL;  // ส่ง RSSI/IP/A0/DHT22 ทุก 60 วินาที
+
+bool isQuotaPaused() {
+  return quotaPauseUntilMs != 0 && (long)(millis() - quotaPauseUntilMs) < 0;
+}
+
+void triggerQuotaBackoff(const char* tag) {
+  quotaPauseUntilMs = millis() + quotaBackoffMs;
+  LOG_PRINTF("[%s] HTTP 429 Quota exceeded -> พักการเรียก Firestore %lu วินาที\\n", tag, quotaBackoffMs / 1000UL);
+  if (quotaBackoffMs < 300000UL) {
+    quotaBackoffMs *= 2;
+    if (quotaBackoffMs > 300000UL) quotaBackoffMs = 300000UL;
+  }
+}
+
+void resetQuotaBackoff() {
+  quotaPauseUntilMs = 0;
+  quotaBackoffMs = 60000UL;
+}
 
 void applyHardwareOutput(PinChannelConfig &ch) {
   if (ch.mode == MODE_PWM) {
@@ -632,6 +654,7 @@ bool ensureValidToken() {
 
 void pollPinStatesFromFirestore() {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (isQuotaPaused()) return;
   if (!ensureValidToken()) return;
 
   std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
@@ -704,10 +727,13 @@ ${dhtEnabled ? `            if (isPinManagedByThermostat(pinKey)) continue; // �
           }
         }
       }
+      resetQuotaBackoff();
       LOG_PRINTF("[POLL] HTTP 200 OK (%d pins)\\n", matched);
     } else {
       LOG_PRINTF("[POLL] JSON parse error: %s\\n", err.c_str());
     }
+  } else if (httpCode == 429) {
+    triggerQuotaBackoff("POLL");
   } else if (httpCode == 401 || httpCode == 403) {
     LOG_PRINTF("[POLL] HTTP %d -> กำลังขอ Token ใหม่ (%s)\\n", httpCode, https.getString().c_str());
     idToken = "";
@@ -722,6 +748,7 @@ ${dhtEnabled ? `            if (isPinManagedByThermostat(pinKey)) continue; // �
 
 void sendDeviceHeartbeat() {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (isQuotaPaused()) return;
   if (!ensureValidToken()) return;
 
   int adcVal = analogRead(A0);
@@ -776,6 +803,11 @@ ${dhtEnabled ? `  bool sendDht = hasValidDht && (millis() - lastDhtOkMs < 120000
   String jsonOut;
   serializeJson(body, jsonOut);
   int httpCode = https.POST(jsonOut);
+  if (httpCode == 429) {
+    triggerQuotaBackoff("HEARTBEAT");
+  } else if (httpCode == HTTP_CODE_OK) {
+    resetQuotaBackoff();
+  }
 ${dhtEnabled ? `  if (sendDht) {
     LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | T=%.1fC | H=%.1f%% | RSSI=%d dBm\\n", httpCode, adcVal, lastTempC, lastHumPct, rssi);
   } else {
@@ -934,6 +966,7 @@ void evaluateThermostat() {
 
 void pollThermostatConfigFromFirestore() {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (isQuotaPaused()) return;
   if (!ensureValidToken()) return;
 
   std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
@@ -951,7 +984,10 @@ void pollThermostatConfigFromFirestore() {
   https.addHeader("Authorization", "Bearer " + idToken);
 
   int httpCode = https.GET();
-  if (httpCode == HTTP_CODE_OK) {
+  if (httpCode == 429) {
+    triggerQuotaBackoff("THERMO");
+  } else if (httpCode == HTTP_CODE_OK) {
+    resetQuotaBackoff();
     String payload = https.getString();
     JsonDocument doc;
     if (!deserializeJson(doc, payload)) {
