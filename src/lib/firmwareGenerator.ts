@@ -743,16 +743,43 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: npm
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f bun.lock ] || [ -f bun.lockb ]; then
+            bun install --frozen-lockfile || bun install
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Resolve GitHub Pages base path
+        id: basepath
+        run: |
+          OWNER_LOWER="$(echo "\${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          REPO_LOWER="$(echo "\${{ github.event.repository.name }}" | tr '[:upper:]' '[:lower:]')"
+          if [ "\${REPO_LOWER}" = "\${OWNER_LOWER}.github.io" ]; then
+            echo "value=/" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=/\${{ github.event.repository.name }}/" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build Vite SPA
-        run: npm run build
         env:
-          VITE_BASE_PATH: /YOUR_REPO_NAME/
+          VITE_BASE_PATH: \${{ steps.basepath.outputs.value }}
+        run: |
+          bun run build
+          cp dist/index.html dist/404.html
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -813,24 +840,37 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Android Build Tools & Platform
         run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Install Bubblewrap CLI
-        run: npm install -g @bubblewrap/cli
+      - name: Install & configure Bubblewrap CLI
+        run: |
+          npm install -g @bubblewrap/cli
+          mkdir -p "$HOME/.bubblewrap"
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const cfg = {
+              jdkPath: process.env.JAVA_HOME,
+              androidSdkPath: process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME
+            };
+            fs.writeFileSync(path.join(process.env.HOME, ".bubblewrap", "config.json"), JSON.stringify(cfg, null, 2));
+            console.log("Bubblewrap config:", cfg);
+          '
 
       - name: Generate signing keystore
         run: |
-          keytool -genkeypair -v \\
+          keytool -genkeypair -noprompt \\
             -keystore android.keystore \\
             -alias luminode \\
             -keyalg RSA -keysize 2048 -validity 10000 \\
@@ -839,44 +879,52 @@ jobs:
           echo "SHA256 Fingerprint (for Digital Asset Links):"
           keytool -list -v -keystore android.keystore -alias luminode -storepass luminode2026 | grep "SHA256:"
 
-      - name: Initialize TWA project from Web App Manifest
+      - name: Initialize & build TWA APK from Web App Manifest
         env:
           MANIFEST_URL: \${{ inputs.manifest_url }}
           PACKAGE_ID: \${{ inputs.package_id }}
         run: |
-          mkdir -p twa && cd twa
-          cat <<EOF > twa-manifest.json
-          {
-            "packageId": "\${PACKAGE_ID}",
-            "host": "$(echo "\${MANIFEST_URL}" | sed -E 's|^https?://([^/]+)/.*|\\1|')",
-            "name": "LumiNode ESP8266",
-            "launcherName": "LumiNode",
-            "display": "standalone",
-            "themeColor": "#0F172A",
-            "navigationColor": "#0F172A",
-            "backgroundColor": "#141C2F",
-            "enableNotifications": false,
-            "startUrl": "$(echo "\${MANIFEST_URL}" | sed -E 's|^https?://[^/]+(/.*)manifest\\.webmanifest$|\\1|')",
-            "iconUrl": "$(echo "\${MANIFEST_URL}" | sed -E 's|manifest\\.webmanifest$|pwa-512x512.png|')",
-            "maskableIconUrl": "$(echo "\${MANIFEST_URL}" | sed -E 's|manifest\\.webmanifest$|pwa-maskable-512x512.png|')",
-            "splashScreenFadeOutDuration": 300,
-            "signingKey": {
-              "path": "../android.keystore",
-              "alias": "luminode"
-            },
-            "appVersionName": "1.0.0",
-            "appVersionCode": 1,
-            "shortcuts": [],
-            "generatorApp": "bubblewrap-cli",
-            "webManifestUrl": "\${MANIFEST_URL}",
-            "fallbackType": "customtabs",
-            "enableSiteSettingsShortcut": true,
-            "isChromeOSOnly": false,
-            "isMetaQuest": false,
-            "orientation": "portrait-primary"
-          }
-          EOF
-          yes | bubblewrap update --skipVersionUpgrade
+          mkdir -p twa
+          node -e '
+            const fs = require("fs");
+            const manifestUrl = process.env.MANIFEST_URL.trim();
+            const parsed = new URL(manifestUrl);
+            const basePath = parsed.pathname.replace(/manifest\\.webmanifest$/, "");
+            const originBase = parsed.origin + (basePath.endsWith("/") ? basePath : basePath + "/");
+            const twaManifest = {
+              packageId: process.env.PACKAGE_ID.trim() || "app.luminode.esp8266",
+              host: parsed.host,
+              name: "LumiNode ESP8266",
+              launcherName: "LumiNode",
+              display: "standalone",
+              themeColor: "#0F172A",
+              navigationColor: "#0F172A",
+              backgroundColor: "#141C2F",
+              enableNotifications: false,
+              startUrl: basePath || "/",
+              iconUrl: originBase + "pwa-512x512.png",
+              maskableIconUrl: originBase + "pwa-maskable-512x512.png",
+              splashScreenFadeOutDuration: 300,
+              signingKey: {
+                path: "../android.keystore",
+                alias: "luminode"
+              },
+              appVersionName: "1.0.0",
+              appVersionCode: 1,
+              shortcuts: [],
+              generatorApp: "bubblewrap-cli",
+              webManifestUrl: manifestUrl,
+              fallbackType: "customtabs",
+              enableSiteSettingsShortcut: true,
+              isChromeOSOnly: false,
+              isMetaQuest: false,
+              orientation: "portrait-primary"
+            };
+            fs.writeFileSync("twa/twa-manifest.json", JSON.stringify(twaManifest, null, 2));
+            console.log("Generated twa-manifest.json:", twaManifest);
+          '
+          cd twa
+          bubblewrap update --skipVersionUpgrade --noPrompt || (yes | bubblewrap update --skipVersionUpgrade) || true
           BUBBLEWRAP_KEYSTORE_PASSWORD=luminode2026 \\
           BUBBLEWRAP_KEY_PASSWORD=luminode2026 \\
           bubblewrap build --skipPwaValidation
@@ -887,4 +935,5 @@ jobs:
           name: luminode-android-apk
           path: twa/app-release-signed.apk
 `;
+
 

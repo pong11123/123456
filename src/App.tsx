@@ -490,7 +490,7 @@ function WorkspaceApp() {
           ) : !activeDevice ? (
             <div className="max-w-xl mx-auto mt-10 bg-white border border-slate-200 rounded-2xl overflow-hidden">
               <img
-                src="/src/assets/images/esp8266_hardware_card_1797310421265.jpg"
+                src={`${import.meta.env.BASE_URL}src/assets/images/esp8266_hardware_card_1797310421265.jpg`}
                 alt="ESP8266 NodeMCU และรีเลย์ 4 ช่อง"
                 referrerPolicy="no-referrer"
                 className="w-full h-52 object-cover border-b border-slate-100"

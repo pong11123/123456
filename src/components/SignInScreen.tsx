@@ -79,7 +79,7 @@ export function SignInScreen({ onSignIn, loading, error }: Props) {
 
           <div className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-900 min-h-[300px] lg:min-h-[420px]">
             <img
-              src="/src/assets/images/nodemcu_hero_banner_1797310420682.jpg"
+              src={`${import.meta.env.BASE_URL}src/assets/images/nodemcu_hero_banner_1797310420682.jpg`}
               alt="ห้องนั่งเล่นบ้านอัจฉริยะพร้อมระบบไฟโทนอบอุ่น"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
@@ -138,7 +138,7 @@ export function SignInScreen({ onSignIn, loading, error }: Props) {
         >
           <div className="lg:col-span-5 rounded-xl overflow-hidden border border-slate-200 bg-white">
             <img
-              src="/src/assets/images/esp8266_hardware_card_1797310421265.jpg"
+              src={`${import.meta.env.BASE_URL}src/assets/images/esp8266_hardware_card_1797310421265.jpg`}
               alt="บอร์ด ESP8266 NodeMCU คู่กับโมดูลรีเลย์ 4 ช่อง"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover aspect-[4/3]"
