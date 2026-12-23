@@ -285,6 +285,53 @@ export async function updateDeviceInfo(
   }
 }
 
+export async function updateDeviceDhtPin(
+  uid: string,
+  deviceId: string,
+  pins: PinChannel[],
+  dhtPinKey: NonNullable<Device['dhtPinKey']>
+): Promise<void> {
+  const path = `devices/${deviceId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'devices', deviceId), {
+      dhtPinKey,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (dhtPinKey !== 'NONE') {
+      const targetPin = pins.find((p) => p.pinKey === dhtPinKey);
+      if (targetPin) {
+        batch.update(doc(db, 'devices', deviceId, 'pins', targetPin.id), {
+          name: 'เซนเซอร์ DHT22 (อุณหภูมิ/ความชื้น)',
+          mode: 'DISABLED',
+          iconType: 'sensor',
+          state: false,
+          brightness: 0,
+          wattage: 0,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'devices', deviceId, 'logs', makeDocId('log')), {
+          ownerId: uid,
+          deviceId,
+          pinKey: targetPin.pinKey,
+          pinName: 'เซนเซอร์ DHT22',
+          action: 'CONFIG',
+          source: 'web',
+          previousValue: targetPin.mode,
+          newValue: 'DHT22',
+          note: `จองขา ${targetPin.pinKey} สำหรับเซนเซอร์ DHT22 และปิดสวิตช์รีเลย์`.slice(0, 160),
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function simulateDeviceHeartbeat(
   deviceId: string,
   currentAdc: number

@@ -3,6 +3,7 @@ import { firebaseMeta } from './firebase';
 
 export interface FirmwareOptions {
   refreshToken?: string;
+  dhtPinKey?: Device['dhtPinKey'];
 }
 
 export function generateEsp8266Firmware(
@@ -11,8 +12,18 @@ export function generateEsp8266Firmware(
   schedules: ScheduleRule[],
   options: FirmwareOptions = {}
 ): string {
+  const selectedDhtKey = options.dhtPinKey ?? device.dhtPinKey ?? 'NONE';
+  const dhtEnabled = selectedDhtKey !== 'NONE';
+  const dhtPinSpec = dhtEnabled
+    ? pins.find((p) => p.pinKey === selectedDhtKey)
+    : undefined;
+  const dhtGpio = dhtPinSpec?.gpio ?? 14; // default GPIO14 (D5)
+
   const activePins = pins.filter(
-    (p) => p.pinKey !== 'A0' && p.mode !== 'DISABLED'
+    (p) =>
+      p.pinKey !== 'A0' &&
+      p.mode !== 'DISABLED' &&
+      (!dhtEnabled || p.pinKey !== selectedDhtKey)
   );
   const usesSerialPins = activePins.some(
     (p) => p.pinKey === 'RX' || p.pinKey === 'TX'
@@ -44,6 +55,20 @@ export function generateEsp8266Firmware(
           .join('\n')
       : '  // เพิ่มตารางตั้งเวลาในหน้าเว็บแล้วสร้างโค้ดใหม่อีกครั้ง';
 
+  const dhtLibraryNote = dhtEnabled
+    ? `\n *   3. DHT sensor library โดย Adafruit (+ Adafruit Unified Sensor) [สำหรับ DHT22 ขา ${selectedDhtKey}]`
+    : '';
+  const dhtIncludes = dhtEnabled
+    ? `#include <DHT.h>\n`
+    : '';
+  const dhtSetupBlock = dhtEnabled
+    ? `// ---------- เซนเซอร์อุณหภูมิ & ความชื้น DHT22 (ต่อขา out เข้า ${selectedDhtKey} / GPIO${dhtGpio}) ----------
+#define DHTPIN ${dhtGpio}
+#define DHTTYPE DHT22
+DHT dht(DHTPIN, DHTTYPE);
+`
+    : '';
+
   return `/*
  * ============================================================
  * LumiNode ESP8266 Smart Light Control Firmware (Firestore Sync)
@@ -55,7 +80,7 @@ export function generateEsp8266Firmware(
  * ------------------------------------------------------------
  * ไลบรารีที่ต้องติดตั้งใน Arduino IDE:
  *   1. ESP8266 Board Package (v3.1.2+) [มี WiFi/WebServer/DNS/EEPROM ในตัว]
- *   2. ArduinoJson (v7.x) โดย Benoit Blanchon
+ *   2. ArduinoJson (v7.x) โดย Benoit Blanchon${dhtLibraryNote}
  * ------------------------------------------------------------
  * วิธีย้ายบอร์ดไปเชื่อม Wi-Fi ที่อื่น (ไม่ต้องอัปโหลดโค้ดใหม่!):
  *   - เสียบบอร์ดที่ใหม่ รอ 18 วินาที บอร์ดจะปล่อย Wi-Fi ชื่อ "LumiNode-Setup-XXXX"
@@ -75,9 +100,9 @@ export function generateEsp8266Firmware(
 #include <EEPROM.h>
 #include <WiFiClientSecureBearSSL.h>
 #include <ArduinoJson.h>
-#include <time.h>
+${dhtIncludes}#include <time.h>
 
-// ---------- 1) Wi-Fi เริ่มต้น (เว้นว่างได้ แล้วค่อยตั้งผ่านมือถือ) ----------
+${dhtSetupBlock}// ---------- 1) Wi-Fi เริ่มต้น (เว้นว่างได้ แล้วค่อยตั้งผ่านมือถือ) ----------
 const char* DEFAULT_WIFI_SSID     = "";
 const char* DEFAULT_WIFI_PASSWORD = "";
 const char* SETUP_AP_PASSWORD     = "12345678"; // รหัสผ่านตอนตั้งค่า (อย่างน้อย 8 ตัว)
@@ -578,7 +603,18 @@ void sendDeviceHeartbeat() {
   mask.add("wifiRssi");
   mask.add("adcValue");
   mask.add("isOnline");
-
+${dhtEnabled ? `  float tempC = dht.readTemperature();
+  float humPct = dht.readHumidity();
+  bool hasDht = !isnan(tempC) && !isnan(humPct) && tempC >= -40.0f && tempC <= 80.0f && humPct >= 0.0f && humPct <= 100.0f;
+  if (hasDht) {
+    double tRounded = round(tempC * 10.0) / 10.0;
+    double hRounded = round(humPct * 10.0) / 10.0;
+    writeObj["update"]["fields"]["temperatureC"]["doubleValue"] = tRounded;
+    writeObj["update"]["fields"]["humidityPct"]["doubleValue"] = hRounded;
+    mask.add("temperatureC");
+    mask.add("humidityPct");
+  }
+` : ''}
   JsonArray transforms = writeObj["updateTransforms"].to<JsonArray>();
   JsonObject t1 = transforms.add<JsonObject>();
   t1["fieldPath"] = "updatedAt";
@@ -590,7 +626,11 @@ void sendDeviceHeartbeat() {
   String jsonOut;
   serializeJson(body, jsonOut);
   int httpCode = https.POST(jsonOut);
-  LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | RSSI=%d dBm\\n", httpCode, adcVal, rssi);
+${dhtEnabled ? `  if (hasDht) {
+    LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | T=%.1fC | H=%.1f%% | RSSI=%d dBm\\n", httpCode, adcVal, tempC, humPct, rssi);
+  } else {
+    LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | DHT22=N/A | RSSI=%d dBm\\n", httpCode, adcVal, rssi);
+  }` : `  LOG_PRINTF("[HEARTBEAT] HTTP %d | A0=%d | RSSI=%d dBm\\n", httpCode, adcVal, rssi);`}
   https.end();
 }
 
@@ -633,7 +673,7 @@ void setup() {
   // ปิดการใช้งาน Serial เพราะมีการเปิดใช้ขา RX (GPIO3) หรือ TX (GPIO1)
 #endif
   initAllPins();
-  loadWiFiStore();
+${dhtEnabled ? `  dht.begin();\n  LOG_PRINTLN("[DHT22] Started on ${selectedDhtKey} (GPIO${dhtGpio})");\n` : ''}  loadWiFiStore();
 
   // Triple-Reset Detector: กดปุ่ม RST 3 ครั้งติดกันเพื่อบังคับเข้าหน้าตั้งค่า Wi-Fi
   wifiCfg.bootCount++;

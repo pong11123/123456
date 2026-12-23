@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
 } from 'firebase/auth';
 import {
@@ -86,8 +88,57 @@ export async function testConnection(): Promise<void> {
   }
 }
 
+export function formatAuthError(err: unknown): string | null {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const msg = err instanceof Error ? err.message : String(err);
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    msg.includes('popup-closed-by-user')
+  ) {
+    return null;
+  }
+
+  const host =
+    typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code === 'auth/unauthorized-domain') {
+    return `โดเมน "${host}" ยังไม่ได้รับอนุญาตใน Firebase Auth กรุณาเพิ่ม "${host}" ใน Firebase Console → Authentication → Settings → Authorized domains`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'ยังไม่ได้เปิดใช้งาน Google Sign-In ใน Firebase Console → Authentication → Sign-in method';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'เชื่อมต่อเซิร์ฟเวอร์ Google ไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน กรุณาอนุญาตป๊อปอัปหรือเปิดลิงก์ใน Chrome';
+  }
+  return `ไม่สามารถเข้าสู่ระบบด้วย Google ได้ (${code || 'unknown'}) กรุณาลองใหม่อีกครั้ง`;
+}
+
+export async function consumeRedirectSignIn() {
+  return getRedirectResult(auth);
+}
+
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'auth/popup-blocked') {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser() {

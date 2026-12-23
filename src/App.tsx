@@ -12,7 +12,13 @@ import {
   Menu,
   X,
 } from 'lucide-react';
-import { auth, signInWithGoogle, signOutUser } from './lib/firebase';
+import {
+  auth,
+  consumeRedirectSignIn,
+  formatAuthError,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase';
 import {
   ensureUserProfile,
   updateElectricityRate,
@@ -23,6 +29,7 @@ import {
   subscribeLogs,
   createDeviceWithAllPins,
   updateDeviceInfo,
+  updateDeviceDhtPin,
   simulateDeviceHeartbeat,
   deleteDeviceCascade,
   togglePinState,
@@ -110,8 +117,12 @@ function WorkspaceApp() {
     }, 2600);
   }, []);
 
-  // Auth listener
+  // Auth listener + redirect sign-in result handler
   useEffect(() => {
+    consumeRedirectSignIn().catch((err) => {
+      const msg = formatAuthError(err);
+      if (msg) setAuthError(msg);
+    });
     const unsub = onAuthStateChanged(auth, async (u) => {
       setUser(u);
       setAuthReady(true);
@@ -181,10 +192,8 @@ function WorkspaceApp() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'เข้าสู่ระบบไม่สำเร็จ';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('ไม่สามารถเข้าสู่ระบบด้วย Google ได้ กรุณาลองใหม่อีกครั้ง');
-      }
+      const msg = formatAuthError(err);
+      if (msg) setAuthError(msg);
     } finally {
       setAuthLoading(false);
     }
@@ -575,6 +584,10 @@ function WorkspaceApp() {
                     await simulateDeviceHeartbeat(activeDevice.id, activeDevice.adcValue);
                     showToast('อัปเดตค่า Wi-Fi และเซนเซอร์ A0 แล้ว');
                   }}
+                  onOpenDhtSetup={() => {
+                    setFirmwareSubTab('arduino');
+                    setActiveTab('firmware');
+                  }}
                 />
               )}
 
@@ -635,6 +648,15 @@ function WorkspaceApp() {
                       prev ? { ...prev, electricityRate: rate } : prev
                     );
                     showToast('บันทึกอัตราค่าไฟแล้ว');
+                  }}
+                  onUpdateDhtPin={async (dhtPinKey) => {
+                    if (!uid) return;
+                    await updateDeviceDhtPin(uid, activeDevice.id, pins, dhtPinKey);
+                    showToast(
+                      dhtPinKey === 'NONE'
+                        ? 'ปิดเซนเซอร์ DHT22 แล้ว'
+                        : `จองขา ${dhtPinKey} สำหรับ DHT22 เรียบร้อย`
+                    );
                   }}
                 />
               )}

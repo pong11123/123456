@@ -67,6 +67,9 @@ export interface Device {
   firmwareVersion: string;
   isOnline: boolean;
   adcValue: number;
+  temperatureC?: number;
+  humidityPct?: number;
+  dhtPinKey?: 'NONE' | 'D0' | 'D1' | 'D2' | 'D3' | 'D4' | 'D5' | 'D6' | 'D7' | 'D8';
   notes: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;

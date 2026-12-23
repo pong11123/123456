@@ -10,6 +10,8 @@ import {
   Plus,
   Trash2,
   RefreshCw,
+  Thermometer,
+  Droplets,
 } from 'lucide-react';
 import { Device, LightingScene, PinChannel } from '../types';
 import { ROOM_OPTIONS, SAFETY_LABELS, getWifiQualityLabel } from '../lib/esp8266Pins';
@@ -32,6 +34,7 @@ interface Props {
   onSaveScene: (name: string, description: string) => Promise<void>;
   onDeleteScene: (sceneId: string) => Promise<void>;
   onSyncHeartbeat: () => Promise<void>;
+  onOpenDhtSetup?: () => void;
 }
 
 function SceneIcon({ type }: { type: LightingScene['presetType'] }) {
@@ -56,6 +59,7 @@ export function OverviewView({
   onSaveScene,
   onDeleteScene,
   onSyncHeartbeat,
+  onOpenDhtSetup,
 }: Props) {
   const [roomFilter, setRoomFilter] = useState<string>('ทั้งหมด');
   const [showDisabled, setShowDisabled] = useState<boolean>(false);
@@ -184,6 +188,59 @@ export function OverviewView({
               อัปเดต
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* DHT22 Environment Sensor Strip */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+        <div className="bg-white px-5 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="p-2.5 rounded-lg bg-amber-50 text-amber-600 shrink-0">
+              <Thermometer className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs text-slate-500">อุณหภูมิห้อง (DHT22)</p>
+              <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                {typeof device.temperatureC === 'number'
+                  ? device.temperatureC.toFixed(1)
+                  : '—'}
+                <span className="text-sm font-normal text-slate-400"> °C</span>
+              </p>
+            </div>
+          </div>
+          <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
+            {device.dhtPinKey && device.dhtPinKey !== 'NONE'
+              ? `ขา ${device.dhtPinKey}`
+              : 'ยังไม่ตั้งขา'}
+          </span>
+        </div>
+
+        <div className="bg-white px-5 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="p-2.5 rounded-lg bg-sky-50 text-sky-600 shrink-0">
+              <Droplets className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs text-slate-500">ความชื้นสัมพัทธ์ (DHT22)</p>
+              <p className="text-xl font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+                {typeof device.humidityPct === 'number'
+                  ? device.humidityPct.toFixed(1)
+                  : '—'}
+                <span className="text-sm font-normal text-slate-400"> %</span>
+              </p>
+            </div>
+          </div>
+          {onOpenDhtSetup && (
+            <button
+              type="button"
+              onClick={onOpenDhtSetup}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {device.dhtPinKey && device.dhtPinKey !== 'NONE'
+                ? 'ตั้งค่าขา / โค้ด'
+                : 'เปิดใช้งาน DHT22'}
+            </button>
+          )}
         </div>
       </section>
 

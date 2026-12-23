@@ -11,6 +11,7 @@ import {
   ShieldAlert,
   Smartphone,
   ExternalLink,
+  Thermometer,
 } from 'lucide-react';
 import { Device, PinChannel, ScheduleRule } from '../types';
 import {
@@ -22,6 +23,18 @@ import {
 import { auth, firebaseMeta } from '../lib/firebase';
 import { PWAInstallButton } from './PWAInstallButton';
 
+const DHT_CANDIDATE_PINS: Array<NonNullable<Device['dhtPinKey']>> = [
+  'D5',
+  'D6',
+  'D7',
+  'D4',
+  'D3',
+  'D0',
+  'D2',
+  'D1',
+  'D8',
+];
+
 interface Props {
   device: Device;
   pins: PinChannel[];
@@ -30,6 +43,7 @@ interface Props {
   initialSubTab?: 'arduino' | 'github' | 'apk';
   onSubTabChange?: (tab: 'arduino' | 'github' | 'apk') => void;
   onUpdateRate: (rate: number) => Promise<void>;
+  onUpdateDhtPin: (dhtPinKey: NonNullable<Device['dhtPinKey']>) => Promise<void>;
 }
 
 export function FirmwareView({
@@ -40,6 +54,7 @@ export function FirmwareView({
   initialSubTab = 'arduino',
   onSubTabChange,
   onUpdateRate,
+  onUpdateDhtPin,
 }: Props) {
   const [internalSubTab, setInternalSubTab] = useState<'arduino' | 'github' | 'apk'>(initialSubTab);
   const subTab = onSubTabChange ? initialSubTab : internalSubTab;
@@ -51,6 +66,22 @@ export function FirmwareView({
   const [rateDraft, setRateDraft] = useState(String(electricityRate));
   const [rateSaved, setRateSaved] = useState(false);
 
+  const recommendedUnusedPin = useMemo<NonNullable<Device['dhtPinKey']>>(() => {
+    const disabled = DHT_CANDIDATE_PINS.find((key) => {
+      const p = pins.find((item) => item.pinKey === key);
+      return p && p.mode === 'DISABLED';
+    });
+    return disabled || 'D5';
+  }, [pins]);
+
+  const [dhtPinDraft, setDhtPinDraft] = useState<NonNullable<Device['dhtPinKey']>>(
+    device.dhtPinKey && device.dhtPinKey !== 'NONE'
+      ? device.dhtPinKey
+      : recommendedUnusedPin
+  );
+  const [savingDht, setSavingDht] = useState(false);
+  const [dhtMessage, setDhtMessage] = useState<string | null>(null);
+
   const [refreshToken, setRefreshToken] = useState('');
   const [showToken, setShowToken] = useState(false);
   const [tokenMessage, setTokenMessage] = useState<string | null>(null);
@@ -59,8 +90,9 @@ export function FirmwareView({
     () =>
       generateEsp8266Firmware(device, pins, schedules, {
         refreshToken,
+        dhtPinKey: dhtPinDraft,
       }),
-    [device, pins, schedules, refreshToken]
+    [device, pins, schedules, refreshToken, dhtPinDraft]
   );
 
   const previewCode = useMemo(() => {
@@ -180,6 +212,87 @@ export function FirmwareView({
 
       {subTab === 'arduino' ? (
         <div className="space-y-4">
+          {/* DHT22 Sensor Pin Assignment Card */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1 max-w-2xl">
+                <h3 className="text-sm font-semibold text-slate-900 inline-flex items-center gap-2">
+                  <Thermometer className="w-4 h-4 text-amber-600" />
+                  เซนเซอร์อุณหภูมิ &amp; ความชื้น DHT22 (เลือกขาที่ไม่ได้ใช้)
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  แนะนำขา <strong className="font-mono">{recommendedUnusedPin}</strong> (บน NodeMCU v3 ขา <code className="font-mono text-slate-900">D5</code> อยู่ติดกับ <code className="font-mono text-slate-900">3V</code> และ <code className="font-mono text-slate-900">GND</code> เสียบสาย 3 เส้นคู่กันได้พอดี) ระบบจะเว้นขานี้ไม่ให้ชนกับรีเลย์ในโค้ด <code className="font-mono">.ino</code> ให้อัตโนมัติ
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={dhtPinDraft}
+                  onChange={(e) => {
+                    setDhtPinDraft(e.target.value as NonNullable<Device['dhtPinKey']>);
+                    setDhtMessage(null);
+                  }}
+                  aria-label="เลือกขาต่อ DHT22"
+                  className="px-3 py-2 text-xs font-medium bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900/15"
+                >
+                  <option value="NONE">ไม่ใช้ DHT22</option>
+                  {DHT_CANDIDATE_PINS.map((key) => {
+                    const pin = pins.find((p) => p.pinKey === key);
+                    const statusLabel =
+                      pin?.mode === 'DISABLED' ? 'ว่าง/ปิดอยู่' : 'ใช้งานอยู่';
+                    return (
+                      <option key={key} value={key}>
+                        {key} (GPIO{pin?.gpio ?? ''}) — {statusLabel}
+                        {key === 'D5' ? ' · แนะนำ' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+                <button
+                  type="button"
+                  disabled={savingDht}
+                  onClick={async () => {
+                    setSavingDht(true);
+                    setDhtMessage(null);
+                    try {
+                      await onUpdateDhtPin(dhtPinDraft);
+                      setDhtMessage(
+                        dhtPinDraft === 'NONE'
+                          ? 'ปิดการใช้งาน DHT22 แล้ว'
+                          : `จองขา ${dhtPinDraft} ให้ DHT22 เรียบร้อยแล้ว กดคัดลอก/ดาวน์โหลด .ino ด้านล่างแล้วอัปโหลดได้เลย`
+                      );
+                    } finally {
+                      setSavingDht(false);
+                    }
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  {savingDht ? 'กำลังบันทึก...' : 'บันทึกขา & จองให้ DHT22'}
+                </button>
+              </div>
+            </div>
+
+            {dhtPinDraft !== 'NONE' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-700">
+                <div>
+                  <span className="font-mono font-semibold text-slate-900">+</span> → <span className="font-mono">3V3</span>
+                </div>
+                <div>
+                  <span className="font-mono font-semibold text-slate-900">-</span> → <span className="font-mono">GND</span>
+                </div>
+                <div>
+                  <span className="font-mono font-semibold text-slate-900">out</span> → <span className="font-mono font-semibold text-amber-700">{dhtPinDraft}</span>
+                </div>
+                <p className="sm:col-span-3 text-[11px] text-slate-500 pt-1">
+                  Arduino IDE: ติดตั้งไลบรารี <strong>DHT sensor library</strong> (Adafruit) และ <strong>Adafruit Unified Sensor</strong> เพิ่มเติมก่อนกด Upload
+                </p>
+              </div>
+            )}
+
+            {dhtMessage && (
+              <p className="text-xs text-emerald-700 font-medium">{dhtMessage}</p>
+            )}
+          </div>
+
           {/* Refresh Token Setup Card */}
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-3">

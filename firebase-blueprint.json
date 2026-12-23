@@ -75,6 +75,18 @@
         "adcValue": {
           "type": "number"
         },
+        "temperatureC": {
+          "type": "number",
+          "description": "Optional DHT22 temperature reading in Celsius (-40 to 80)"
+        },
+        "humidityPct": {
+          "type": "number",
+          "description": "Optional DHT22 relative humidity percentage (0 to 100)"
+        },
+        "dhtPinKey": {
+          "type": "string",
+          "enum": ["NONE", "D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"]
+        },
         "notes": {
           "type": "string",
           "maxLength": 300

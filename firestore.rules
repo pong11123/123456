@@ -70,6 +70,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'name', 'location', 'boardType', 'ipAddress',
           'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue',
+          'temperatureC', 'humidityPct', 'dhtPinKey',
           'notes', 'createdAt', 'updatedAt', 'lastSeenAt'
         ])
         && data.ownerId == request.auth.uid
@@ -82,6 +83,9 @@ service cloud.firestore {
         && isStr(data.firmwareVersion, 0, 32)
         && data.isOnline is bool
         && isNumRange(data.adcValue, 0, 1024)
+        && (!('temperatureC' in data) || isNumRange(data.temperatureC, -40, 80))
+        && (!('humidityPct' in data) || isNumRange(data.humidityPct, 0, 100))
+        && (!('dhtPinKey' in data) || data.dhtPinKey in ['NONE', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'])
         && isStr(data.notes, 0, 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -243,8 +247,10 @@ service cloud.firestore {
         && (
           // Action: Edit device metadata
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'boardType', 'notes', 'updatedAt'])
-          // Action: Simulate/Sync telemetry heartbeat
-          || incoming().diff(existing()).affectedKeys().hasOnly(['ipAddress', 'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue', 'lastSeenAt', 'updatedAt'])
+          // Action: Update DHT22 sensor pin assignment
+          || incoming().diff(existing()).affectedKeys().hasOnly(['dhtPinKey', 'updatedAt'])
+          // Action: Simulate/Sync telemetry heartbeat (including optional DHT22 readings)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['ipAddress', 'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue', 'temperatureC', 'humidityPct', 'lastSeenAt', 'updatedAt'])
         );
       allow delete: if isVerifiedUser()
         && isValidId(deviceId)
