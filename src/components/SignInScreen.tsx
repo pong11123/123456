@@ -1,13 +1,25 @@
 import { Cpu, Clock, History, ShieldCheck, ArrowRight } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemePicker } from './ThemePicker';
+import { ThemeAccent, ThemeMode, ThemePreference } from '../hooks/useTheme';
 
 interface Props {
   onSignIn: () => Promise<void>;
   loading: boolean;
   error: string | null;
+  theme?: ThemePreference;
+  onChangeMode?: (mode: ThemeMode) => void;
+  onChangeAccent?: (accent: ThemeAccent) => void;
 }
 
-export function SignInScreen({ onSignIn, loading, error }: Props) {
+export function SignInScreen({
+  onSignIn,
+  loading,
+  error,
+  theme,
+  onChangeMode,
+  onChangeAccent,
+}: Props) {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Clean 3-zone top bar */}
@@ -27,6 +39,13 @@ export function SignInScreen({ onSignIn, loading, error }: Props) {
           </a>
         </nav>
         <div className="flex items-center gap-2 shrink-0">
+          {theme && onChangeMode && onChangeAccent && (
+            <ThemePicker
+              theme={theme}
+              onChangeMode={onChangeMode}
+              onChangeAccent={onChangeAccent}
+            />
+          )}
           <PWAInstallButton variant="header" />
           <button
             type="button"

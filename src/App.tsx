@@ -67,6 +67,8 @@ import { PinConfigModal } from './components/PinConfigModal';
 import { DeviceModal } from './components/DeviceModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ThemePicker } from './components/ThemePicker';
+import { useTheme } from './hooks/useTheme';
 
 const NAV_ITEMS: Array<{
   id: ActiveTab;
@@ -82,6 +84,7 @@ const NAV_ITEMS: Array<{
 ];
 
 function WorkspaceApp() {
+  const { theme, setMode, setAccent } = useTheme();
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -269,6 +272,9 @@ function WorkspaceApp() {
           onSignIn={handleSignIn}
           loading={authLoading}
           error={authError}
+          theme={theme}
+          onChangeMode={setMode}
+          onChangeAccent={setAccent}
         />
         <OfflineIndicator />
       </>
@@ -464,6 +470,11 @@ function WorkspaceApp() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <ThemePicker
+              theme={theme}
+              onChangeMode={setMode}
+              onChangeAccent={setAccent}
+            />
             <PWAInstallButton
               variant="header"
               onOpenApkGuide={() => {

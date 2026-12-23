@@ -18,6 +18,244 @@
   }
 }
 
+/* ---------- Dynamic Accent Palettes (remaps lighting accent seamlessly) ---------- */
+:root,
+html[data-theme="amber"] {
+  --color-amber-50: #fffbeb;
+  --color-amber-100: #fef3c7;
+  --color-amber-200: #fde68a;
+  --color-amber-300: #fcd34d;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
+  --color-amber-700: #b45309;
+  --color-amber-800: #92400e;
+  --color-amber-900: #78350f;
+}
+
+html[data-theme="emerald"] {
+  --color-amber-50: #ecfdf5;
+  --color-amber-100: #d1fae5;
+  --color-amber-200: #a7f3d0;
+  --color-amber-300: #6ee7b7;
+  --color-amber-400: #34d399;
+  --color-amber-500: #10b981;
+  --color-amber-600: #059669;
+  --color-amber-700: #047857;
+  --color-amber-800: #065f46;
+  --color-amber-900: #064e3b;
+}
+
+html[data-theme="sky"] {
+  --color-amber-50: #f0f9ff;
+  --color-amber-100: #e0f2fe;
+  --color-amber-200: #bae6fd;
+  --color-amber-300: #7dd3fc;
+  --color-amber-400: #38bdf8;
+  --color-amber-500: #0ea5e9;
+  --color-amber-600: #0284c7;
+  --color-amber-700: #0369a1;
+  --color-amber-800: #075985;
+  --color-amber-900: #0c4a6e;
+}
+
+html[data-theme="violet"] {
+  --color-amber-50: #f5f3ff;
+  --color-amber-100: #ede9fe;
+  --color-amber-200: #ddd6fe;
+  --color-amber-300: #c4b5fd;
+  --color-amber-400: #a78bfa;
+  --color-amber-500: #8b5cf6;
+  --color-amber-600: #7c3aed;
+  --color-amber-700: #6d28d9;
+  --color-amber-800: #5b21b6;
+  --color-amber-900: #4c1d95;
+}
+
+html[data-theme="rose"] {
+  --color-amber-50: #fff1f2;
+  --color-amber-100: #ffe4e6;
+  --color-amber-200: #fecdd3;
+  --color-amber-300: #fda4af;
+  --color-amber-400: #fb7185;
+  --color-amber-500: #f43f5e;
+  --color-amber-600: #e11d48;
+  --color-amber-700: #be123c;
+  --color-amber-800: #9f1239;
+  --color-amber-900: #881337;
+}
+
+/* ---------- Dark Mode Surfaces & High-Contrast Typography ---------- */
+html[data-mode="dark"] body {
+  background-color: #0b1120;
+  color: #f1f5f9;
+}
+
+html[data-mode="dark"] .bg-slate-50 {
+  background-color: #0b1120;
+}
+
+html[data-mode="dark"] .bg-white,
+html[data-mode="dark"] .bg-white\/95 {
+  background-color: #131c31;
+}
+
+html[data-mode="dark"] .bg-slate-100 {
+  background-color: #1e293b;
+}
+
+html[data-mode="dark"] .bg-slate-200 {
+  background-color: #25334a;
+}
+
+html[data-mode="dark"] .border-slate-100,
+html[data-mode="dark"] .border-slate-200,
+html[data-mode="dark"] .border-slate-200\/70,
+html[data-mode="dark"] .border-slate-200\/60 {
+  border-color: #25334a;
+}
+
+html[data-mode="dark"] .border-slate-300 {
+  border-color: #334155;
+}
+
+html[data-mode="dark"] .text-slate-900 {
+  color: #f1f5f9;
+}
+
+html[data-mode="dark"] .text-slate-800 {
+  color: #e2e8f0;
+}
+
+html[data-mode="dark"] .text-slate-700 {
+  color: #cbd5e1;
+}
+
+html[data-mode="dark"] .text-slate-600 {
+  color: #94a3b8;
+}
+
+html[data-mode="dark"] .text-slate-500 {
+  color: #8496ad;
+}
+
+html[data-mode="dark"] .text-slate-400 {
+  color: #64748b;
+}
+
+/* Primary dark buttons stay high-contrast using active accent color */
+html[data-mode="dark"] button.bg-slate-900,
+html[data-mode="dark"] a.bg-slate-900 {
+  background-color: var(--color-amber-500);
+  color: #0f172a;
+}
+
+html[data-mode="dark"] button.bg-slate-900:hover,
+html[data-mode="dark"] a.bg-slate-900:hover {
+  background-color: var(--color-amber-400);
+}
+
+/* Soft hover states */
+html[data-mode="dark"] .hover\:bg-slate-50:hover {
+  background-color: #1a253e;
+}
+
+html[data-mode="dark"] .hover\:bg-slate-100:hover,
+html[data-mode="dark"] .hover\:bg-slate-200:hover {
+  background-color: #27354d;
+}
+
+html[data-mode="dark"] .hover\:text-slate-900:hover {
+  color: #f8fafc;
+}
+
+/* Active pin cards & accent chips in dark mode */
+html[data-mode="dark"] .bg-amber-50\/45 {
+  background-color: color-mix(in srgb, var(--color-amber-500) 14%, #131c31);
+}
+
+html[data-mode="dark"] .bg-amber-50 {
+  background-color: color-mix(in srgb, var(--color-amber-500) 16%, #131c31);
+}
+
+html[data-mode="dark"] .bg-amber-100 {
+  background-color: color-mix(in srgb, var(--color-amber-500) 22%, #131c31);
+}
+
+html[data-mode="dark"] .border-amber-200,
+html[data-mode="dark"] .border-amber-300 {
+  border-color: color-mix(in srgb, var(--color-amber-400) 55%, #25334a);
+}
+
+html[data-mode="dark"] .text-amber-600,
+html[data-mode="dark"] .text-amber-700,
+html[data-mode="dark"] .text-amber-800,
+html[data-mode="dark"] .text-amber-900 {
+  color: var(--color-amber-300);
+}
+
+html[data-mode="dark"] .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.16);
+}
+
+html[data-mode="dark"] .text-sky-600 {
+  color: #38bdf8;
+}
+
+html[data-mode="dark"] .text-emerald-700 {
+  color: #34d399;
+}
+
+html[data-mode="dark"] .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+
+html[data-mode="dark"] .border-red-200 {
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+html[data-mode="dark"] .text-red-700 {
+  color: #fca5a5;
+}
+
+/* Keep form controls crisp in dark mode */
+html[data-mode="dark"] input:not([type="range"]):not([type="checkbox"]),
+html[data-mode="dark"] select,
+html[data-mode="dark"] textarea {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+/* Preserve dark code cards & dark toasts */
+html[data-mode="dark"] pre,
+html[data-mode="dark"] div.bg-slate-900 {
+  background-color: #0a101d;
+  color: #f1f5f9;
+}
+
+html[data-mode="dark"] div.bg-slate-900 .border-slate-800 {
+  border-color: #1e293b;
+}
+
+html[data-mode="dark"] button.bg-slate-300 {
+  background-color: #334155;
+}
+
+html[data-mode="dark"] button.bg-amber-400 {
+  background-color: var(--color-amber-500);
+  color: #0f172a;
+}
+
+/* Smooth transitions when switching theme */
+body,
+header,
+aside,
+main section,
+main div {
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
