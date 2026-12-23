@@ -134,11 +134,11 @@ export async function createDeviceWithAllPins(
       name: input.name.trim().slice(0, 80) || 'ESP8266 บอร์ดหลัก',
       location: input.location.trim().slice(0, 80),
       boardType: input.boardType,
-      ipAddress: '192.168.1.108',
-      wifiRssi: -58,
+      ipAddress: '-',
+      wifiRssi: -100,
       firmwareVersion: '1.2.0',
-      isOnline: true,
-      adcValue: 342,
+      isOnline: false,
+      adcValue: 0,
       notes: (input.notes || '').trim().slice(0, 300),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -406,16 +406,24 @@ export async function simulateDeviceHeartbeat(
   }
 }
 
-export async function deleteDeviceCascade(deviceId: string): Promise<void> {
+export async function deleteDeviceCascade(uid: string, deviceId: string): Promise<void> {
   const path = `devices/${deviceId}`;
   try {
-    const subcollections = ['schedules', 'scenes', 'logs'];
+    const subcollections = ['pins', 'schedules', 'scenes', 'logs'];
     for (const sub of subcollections) {
-      const snap = await getDocs(query(collection(db, 'devices', deviceId, sub), limit(100)));
-      const batch = writeBatch(db);
-      snap.docs.forEach((d) => batch.delete(d.ref));
-      if (!snap.empty) {
+      while (true) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'devices', deviceId, sub),
+            where('ownerId', '==', uid),
+            limit(200)
+          )
+        );
+        if (snap.empty) break;
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
         await batch.commit();
+        if (snap.size < 200) break;
       }
     }
     await deleteDoc(doc(db, 'devices', deviceId));

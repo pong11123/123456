@@ -245,3 +245,49 @@ export function getWifiQualityLabel(rssi: number): string {
   if (rssi >= -80) return 'สัญญาณปานกลาง';
   return 'สัญญาณอ่อน';
 }
+
+// บอร์ดส่ง Heartbeat ทุก 30 วินาที → หากเงียบเกิน 90 วินาทีถือว่าออฟไลน์
+export const DEVICE_ONLINE_TIMEOUT_MS = 90_000;
+
+export function getLastSeenMillis(
+  lastSeenAt?: { toMillis?: () => number; seconds?: number } | null
+): number | null {
+  if (!lastSeenAt) return null;
+  if (typeof lastSeenAt.toMillis === 'function') return lastSeenAt.toMillis();
+  if (typeof lastSeenAt.seconds === 'number') return lastSeenAt.seconds * 1000;
+  return null;
+}
+
+export function isDeviceActuallyOnline(
+  device: {
+    isOnline?: boolean;
+    ipAddress?: string;
+    lastSeenAt?: { toMillis?: () => number; seconds?: number } | null;
+  },
+  nowMs = Date.now()
+): boolean {
+  if (!device.isOnline) return false;
+  if (!device.ipAddress || device.ipAddress === '-') return false;
+  const seenMs = getLastSeenMillis(device.lastSeenAt);
+  if (seenMs === null) return false;
+  return nowMs - seenMs <= DEVICE_ONLINE_TIMEOUT_MS;
+}
+
+export function formatLastSeenLabel(
+  lastSeenAt?: { toMillis?: () => number; seconds?: number } | null,
+  ipAddress?: string,
+  nowMs = Date.now()
+): string {
+  if (!ipAddress || ipAddress === '-') return 'ยังไม่เคยเชื่อมต่อบอร์ดจริง';
+  const seenMs = getLastSeenMillis(lastSeenAt);
+  if (seenMs === null) return 'ไม่ทราบเวลาล่าสุด';
+  const diffSec = Math.max(0, Math.floor((nowMs - seenMs) / 1000));
+  if (diffSec < 60) return `${diffSec} วินาทีที่แล้ว`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} นาทีที่แล้ว`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} ชม. ที่แล้ว`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay} วันที่แล้ว`;
+}
+

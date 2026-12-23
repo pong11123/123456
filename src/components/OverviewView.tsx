@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import {
   Power,
   Lock,
@@ -14,7 +14,13 @@ import {
   Droplets,
 } from 'lucide-react';
 import { Device, LightingScene, PinChannel } from '../types';
-import { ROOM_OPTIONS, SAFETY_LABELS, getWifiQualityLabel } from '../lib/esp8266Pins';
+import {
+  ROOM_OPTIONS,
+  SAFETY_LABELS,
+  formatLastSeenLabel,
+  getWifiQualityLabel,
+  isDeviceActuallyOnline,
+} from '../lib/esp8266Pins';
 import { PinIcon } from './PinIcon';
 import { Esp8266BoardSvg } from './Esp8266BoardSvg';
 
@@ -70,6 +76,16 @@ export function OverviewView({
   const [sceneName, setSceneName] = useState('');
   const [sceneDesc, setSceneDesc] = useState('');
   const [draftBrightness, setDraftBrightness] = useState<Record<string, number>>({});
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const deviceOnline = isDeviceActuallyOnline(device, nowMs);
+  const deviceConnectedOnce = Boolean(device.ipAddress && device.ipAddress !== '-');
+  const lastSeenText = formatLastSeenLabel(device.lastSeenAt, device.ipAddress, nowMs);
 
   const controllablePins = useMemo(
     () => pins.filter((p) => p.pinKey !== 'A0'),
@@ -156,11 +172,15 @@ export function OverviewView({
         <div className="bg-white p-5">
           <p className="text-xs text-slate-500">สัญญาณ Wi-Fi บอร์ด</p>
           <p className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5">
-            {device.wifiRssi}
-            <span className="text-sm font-normal text-slate-400"> dBm</span>
+            {deviceOnline && deviceConnectedOnce ? device.wifiRssi : '—'}
+            {deviceOnline && deviceConnectedOnce && (
+              <span className="text-sm font-normal text-slate-400"> dBm</span>
+            )}
           </p>
-          <p className="text-xs text-emerald-700 mt-1">
-            {getWifiQualityLabel(device.wifiRssi)} · {device.ipAddress}
+          <p className={`text-xs mt-1 ${deviceOnline ? 'text-emerald-700' : 'text-slate-500'}`}>
+            {deviceOnline
+              ? `ออนไลน์ · ${getWifiQualityLabel(device.wifiRssi)} · ${device.ipAddress}`
+              : `ออฟไลน์ · ${lastSeenText}`}
           </p>
         </div>
 

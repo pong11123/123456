@@ -712,7 +712,8 @@ function WorkspaceApp() {
                     setDeviceModalOpen(true);
                   }}
                   onDeleteDevice={async (devId) => {
-                    await deleteDeviceCascade(devId);
+                    if (!uid) return;
+                    await deleteDeviceCascade(uid, devId);
                     showToast('ลบอุปกรณ์ออกจากระบบแล้ว');
                   }}
                 />

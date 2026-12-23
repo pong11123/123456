@@ -329,7 +329,11 @@ service cloud.firestore {
             // Action: Update pin configuration
             || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'room', 'mode', 'activeLogic', 'bootState', 'wattage', 'iconType', 'state', 'brightness', 'updatedAt'])
           );
-        allow delete: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(deviceId)
+          && isValidId(pinId)
+          && existing().ownerId == request.auth.uid
+          && isDeviceOwner(deviceId);
       }
 
       // ---------- /devices/{deviceId}/schedules/{scheduleId} ----------
