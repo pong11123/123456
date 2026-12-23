@@ -56,6 +56,44 @@ export interface UserProfile {
   updatedAt?: Timestamp | null;
 }
 
+export type ThermostatMode = 'OFF' | 'COOL' | 'HEAT' | 'AUTO';
+
+export interface ThermostatConfig {
+  enabled: boolean;
+  mode: ThermostatMode;
+  fanPinKey: ControllablePinKey;
+  heaterPinKey: ControllablePinKey;
+  coolOnC: number;
+  coolOffC: number;
+  heatOnC: number;
+  heatOffC: number;
+  minSwitchSec: number;
+  maxTempAlarmC: number;
+  minTempAlarmC: number;
+  failSafeOff: boolean;
+  humHighFanOn: boolean;
+  humOnPct: number;
+  humOffPct: number;
+}
+
+export const DEFAULT_THERMOSTAT_CONFIG: ThermostatConfig = {
+  enabled: false,
+  mode: 'AUTO',
+  fanPinKey: 'D8',
+  heaterPinKey: 'D7',
+  coolOnC: 30,
+  coolOffC: 28,
+  heatOnC: 22,
+  heatOffC: 24,
+  minSwitchSec: 15,
+  maxTempAlarmC: 40,
+  minTempAlarmC: 15,
+  failSafeOff: true,
+  humHighFanOn: false,
+  humOnPct: 75,
+  humOffPct: 65,
+};
+
 export interface Device {
   id: string;
   ownerId: string;
@@ -70,6 +108,7 @@ export interface Device {
   temperatureC?: number;
   humidityPct?: number;
   dhtPinKey?: 'NONE' | 'D0' | 'D1' | 'D2' | 'D3' | 'D4' | 'D5' | 'D6' | 'D7' | 'D8';
+  thermostat?: ThermostatConfig;
   notes: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
@@ -142,6 +181,7 @@ export interface ActivityLog {
 
 export type ActiveTab =
   | 'dashboard'
+  | 'thermostat'
   | 'pins'
   | 'schedules'
   | 'history'

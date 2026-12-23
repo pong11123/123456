@@ -1,4 +1,4 @@
-import { Device, PinChannel, ScheduleRule } from '../types';
+import { DEFAULT_THERMOSTAT_CONFIG, Device, PinChannel, ScheduleRule } from '../types';
 import { firebaseMeta } from './firebase';
 
 export interface FirmwareOptions {
@@ -61,6 +61,7 @@ export function generateEsp8266Firmware(
   const dhtIncludes = dhtEnabled
     ? `#include <DHT.h>\n`
     : '';
+  const tCfg = { ...DEFAULT_THERMOSTAT_CONFIG, ...(device.thermostat || {}) };
   const dhtSetupBlock = dhtEnabled
     ? `// ---------- เซนเซอร์อุณหภูมิ & ความชื้น DHT22 (ต่อขา out เข้า ${selectedDhtKey} / GPIO${dhtGpio}) ----------
 #define DHTPIN ${dhtGpio}
@@ -71,6 +72,10 @@ float lastHumPct = NAN;
 bool hasValidDht = false;
 unsigned long lastDhtReadMs = 0;
 unsigned long lastDhtOkMs = 0;
+unsigned long lastThermoSyncMs = 0;
+unsigned long lastFanSwitchMs = 0;
+unsigned long lastHeaterSwitchMs = 0;
+const unsigned long THERMO_SYNC_INTERVAL_MS = 15000UL;
 `
     : '';
 
@@ -205,11 +210,96 @@ struct WiFiStore {
   char pass[65];
 };
 
-const int EEPROM_SIZE = 128;
+const int EEPROM_SIZE = 256;
 const uint8_t WIFI_MAGIC = 0x4C;
 WiFiStore wifiCfg;
 bool bootFlagPendingClear = false;
 bool setupPortalActive = false;
+
+${dhtEnabled ? `// ---------- EEPROM เก็บค่า Thermostat (Offset 128) เพื่อทำงานต่อได้แม้เน็ตหลุด/ไฟดับ ----------
+struct ThermostatStore {
+  uint8_t magic;
+  uint8_t enabled;
+  uint8_t mode;          // 0=OFF, 1=COOL, 2=HEAT, 3=AUTO
+  char fanPinKey[4];
+  char heaterPinKey[4];
+  float coolOnC;
+  float coolOffC;
+  float heatOnC;
+  float heatOffC;
+  uint16_t minSwitchSec;
+  float maxTempAlarmC;
+  float minTempAlarmC;
+  uint8_t failSafeOff;
+  uint8_t humHighFanOn;
+  uint8_t humOnPct;
+  uint8_t humOffPct;
+};
+
+const int THERMO_EEPROM_ADDR = 128;
+const uint8_t THERMO_MAGIC = 0x54;
+ThermostatStore thermoCfg;
+
+uint8_t parseThermoMode(const char* m) {
+  if (strcmp(m, "COOL") == 0) return 1;
+  if (strcmp(m, "HEAT") == 0) return 2;
+  if (strcmp(m, "AUTO") == 0) return 3;
+  return 0;
+}
+
+const char* thermoModeLabel(uint8_t m) {
+  if (m == 1) return "COOL";
+  if (m == 2) return "HEAT";
+  if (m == 3) return "AUTO";
+  return "OFF";
+}
+
+void setDefaultThermoConfig() {
+  memset(&thermoCfg, 0, sizeof(thermoCfg));
+  thermoCfg.magic = THERMO_MAGIC;
+  thermoCfg.enabled = ${tCfg.enabled ? 1 : 0};
+  thermoCfg.mode = parseThermoMode("${tCfg.mode}");
+  strncpy(thermoCfg.fanPinKey, "${tCfg.fanPinKey}", 3);
+  strncpy(thermoCfg.heaterPinKey, "${tCfg.heaterPinKey}", 3);
+  thermoCfg.coolOnC = ${tCfg.coolOnC.toFixed(1)}f;
+  thermoCfg.coolOffC = ${tCfg.coolOffC.toFixed(1)}f;
+  thermoCfg.heatOnC = ${tCfg.heatOnC.toFixed(1)}f;
+  thermoCfg.heatOffC = ${tCfg.heatOffC.toFixed(1)}f;
+  thermoCfg.minSwitchSec = ${Math.round(tCfg.minSwitchSec)};
+  thermoCfg.maxTempAlarmC = ${tCfg.maxTempAlarmC.toFixed(1)}f;
+  thermoCfg.minTempAlarmC = ${tCfg.minTempAlarmC.toFixed(1)}f;
+  thermoCfg.failSafeOff = ${tCfg.failSafeOff ? 1 : 0};
+  thermoCfg.humHighFanOn = ${tCfg.humHighFanOn ? 1 : 0};
+  thermoCfg.humOnPct = ${Math.round(tCfg.humOnPct)};
+  thermoCfg.humOffPct = ${Math.round(tCfg.humOffPct)};
+}
+
+void loadThermoStore() {
+  EEPROM.get(THERMO_EEPROM_ADDR, thermoCfg);
+  if (thermoCfg.magic != THERMO_MAGIC) {
+    setDefaultThermoConfig();
+    EEPROM.put(THERMO_EEPROM_ADDR, thermoCfg);
+    EEPROM.commit();
+  }
+  LOG_PRINTF("[THERMO] Loaded: enabled=%u mode=%s fan=%s(>=%.1fC) heater=%s(<=%.1fC)\\n",
+             thermoCfg.enabled, thermoModeLabel(thermoCfg.mode),
+             thermoCfg.fanPinKey, thermoCfg.coolOnC,
+             thermoCfg.heaterPinKey, thermoCfg.heatOnC);
+}
+
+void saveThermoStore() {
+  thermoCfg.magic = THERMO_MAGIC;
+  EEPROM.put(THERMO_EEPROM_ADDR, thermoCfg);
+  EEPROM.commit();
+}
+
+bool isPinManagedByThermostat(const char* key) {
+  if (!thermoCfg.enabled || thermoCfg.mode == 0) return false;
+  if ((thermoCfg.mode == 1 || thermoCfg.mode == 3) && strcmp(key, thermoCfg.fanPinKey) == 0) return true;
+  if ((thermoCfg.mode == 2 || thermoCfg.mode == 3) && strcmp(key, thermoCfg.heaterPinKey) == 0) return true;
+  return false;
+}
+` : ''}
 
 void loadWiFiStore() {
   EEPROM.begin(EEPROM_SIZE);
@@ -545,7 +635,7 @@ void pollPinStatesFromFirestore() {
 
         for (size_t i = 0; i < CHANNEL_COUNT; i++) {
           if (strcmp(channels[i].key, pinKey) == 0) {
-            if (channels[i].currentState != state || channels[i].brightness != brightness) {
+${dhtEnabled ? `            if (isPinManagedByThermostat(pinKey)) continue; // ให้ระบบควบคุมอุณหภูมิเป็นใหญ่\n` : ''}            if (channels[i].currentState != state || channels[i].brightness != brightness) {
               channels[i].currentState = state;
               channels[i].brightness = constrain(brightness, 0, 100);
               applyHardwareOutput(channels[i]);
@@ -653,6 +743,195 @@ ${dhtEnabled ? `void pollDht22Sensor() {
     LOG_PRINTF("[DHT22] Read NaN on ${selectedDhtKey}(GPIO%d) - check +/out/- wiring\\n", DHTPIN);
   }
 }
+
+float readFsNumber(JsonObject field) {
+  if (field["doubleValue"].is<double>()) return (float)field["doubleValue"].as<double>();
+  if (field["integerValue"].is<const char*>()) return (float)atof(field["integerValue"].as<const char*>());
+  if (field["integerValue"].is<int>()) return (float)field["integerValue"].as<int>();
+  return 0.0f;
+}
+
+void syncPinStateToFirestore(const char* pinKey, bool state) {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!ensureValidToken()) return;
+
+  std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
+  client->setInsecure();
+  client->setBufferSizes(1024, 512);
+
+  HTTPClient https;
+  String url = String("https://firestore.googleapis.com/v1/")
+    + buildBaseDocsPath()
+    + ":commit";
+  if (!https.begin(*client, url)) return;
+  https.addHeader("Content-Type", "application/json");
+  https.addHeader("Authorization", "Bearer " + idToken);
+
+  JsonDocument body;
+  JsonObject w = body["writes"][0].to<JsonObject>();
+  w["update"]["name"] = buildBaseDocsPath() + "/devices/" + DEVICE_ID + "/pins/" + pinKey;
+  w["update"]["fields"]["state"]["booleanValue"] = state;
+  w["updateMask"]["fieldPaths"].add("state");
+  JsonObject tr = w["updateTransforms"].add<JsonObject>();
+  tr["fieldPath"] = "updatedAt";
+  tr["setToServerValue"] = "REQUEST_TIME";
+
+  String jsonOut;
+  serializeJson(body, jsonOut);
+  int httpCode = https.POST(jsonOut);
+  LOG_PRINTF("[THERMO-SYNC] %s -> %s (HTTP %d)\\n", pinKey, state ? "ON" : "OFF", httpCode);
+  https.end();
+}
+
+void setThermoPinState(const char* pinKey, bool targetState, unsigned long &lastSwitchMs, const char* reason) {
+  for (size_t i = 0; i < CHANNEL_COUNT; i++) {
+    if (strcmp(channels[i].key, pinKey) != 0) continue;
+    if (channels[i].currentState == targetState) return;
+    unsigned long minMs = (unsigned long)thermoCfg.minSwitchSec * 1000UL;
+    if (lastSwitchMs != 0 && millis() - lastSwitchMs < minMs) return;
+
+    channels[i].currentState = targetState;
+    lastSwitchMs = millis();
+    applyHardwareOutput(channels[i]);
+    LOG_PRINTF("[THERMO] %s -> %s (%s)\\n", pinKey, targetState ? "ON" : "OFF", reason);
+    syncPinStateToFirestore(pinKey, targetState);
+    return;
+  }
+}
+
+bool getChannelState(const char* pinKey) {
+  for (size_t i = 0; i < CHANNEL_COUNT; i++) {
+    if (strcmp(channels[i].key, pinKey) == 0) return channels[i].currentState;
+  }
+  return false;
+}
+
+void evaluateThermostat() {
+  if (!thermoCfg.enabled || thermoCfg.mode == 0) return;
+
+  bool sensorFresh = hasValidDht && (millis() - lastDhtOkMs <= 60000UL);
+  if (!sensorFresh) {
+    if (thermoCfg.failSafeOff) {
+      if (thermoCfg.mode == 1 || thermoCfg.mode == 3) {
+        setThermoPinState(thermoCfg.fanPinKey, false, lastFanSwitchMs, "FAIL-SAFE: DHT22 offline");
+      }
+      if (thermoCfg.mode == 2 || thermoCfg.mode == 3) {
+        setThermoPinState(thermoCfg.heaterPinKey, false, lastHeaterSwitchMs, "FAIL-SAFE: DHT22 offline");
+      }
+    }
+    return;
+  }
+
+  static unsigned long lastAlarmLogMs = 0;
+  if (millis() - lastAlarmLogMs > 30000UL) {
+    if (lastTempC >= thermoCfg.maxTempAlarmC) {
+      lastAlarmLogMs = millis();
+      LOG_PRINTF("[ALARM] HIGH TEMP %.1fC >= %.1fC!\\n", lastTempC, thermoCfg.maxTempAlarmC);
+    } else if (lastTempC <= thermoCfg.minTempAlarmC) {
+      lastAlarmLogMs = millis();
+      LOG_PRINTF("[ALARM] LOW TEMP %.1fC <= %.1fC!\\n", lastTempC, thermoCfg.minTempAlarmC);
+    }
+  }
+
+  bool fanIsOn = getChannelState(thermoCfg.fanPinKey);
+  bool heaterIsOn = getChannelState(thermoCfg.heaterPinKey);
+  bool wantFan = fanIsOn;
+  bool wantHeater = heaterIsOn;
+
+  bool coolEnabled = (thermoCfg.mode == 1 || thermoCfg.mode == 3);
+  bool heatEnabled = (thermoCfg.mode == 2 || thermoCfg.mode == 3);
+
+  if (coolEnabled) {
+    bool tempHigh = lastTempC >= thermoCfg.coolOnC;
+    bool tempSafe = lastTempC <= thermoCfg.coolOffC;
+    bool humHigh = thermoCfg.humHighFanOn && (lastHumPct >= (float)thermoCfg.humOnPct);
+    bool humSafe = !thermoCfg.humHighFanOn || (lastHumPct <= (float)thermoCfg.humOffPct);
+
+    if (tempHigh || humHigh) {
+      wantFan = true;
+    } else if (tempSafe && humSafe) {
+      wantFan = false;
+    }
+  }
+
+  if (heatEnabled) {
+    if (lastTempC <= thermoCfg.heatOnC) {
+      wantHeater = true;
+    } else if (lastTempC >= thermoCfg.heatOffC) {
+      wantHeater = false;
+    }
+  }
+
+  // Mutual Exclusion Interlock: ห้ามเปิดพัดลมกับฮีตเตอร์พร้อมกันในโหมด AUTO
+  if (coolEnabled && heatEnabled && wantFan && wantHeater) {
+    wantHeater = false;
+  }
+
+  if (coolEnabled) {
+    setThermoPinState(thermoCfg.fanPinKey, wantFan, lastFanSwitchMs, wantFan ? "COOL/HUM HIGH" : "COOL OK");
+  }
+  if (heatEnabled) {
+    setThermoPinState(thermoCfg.heaterPinKey, wantHeater, lastHeaterSwitchMs, wantHeater ? "HEAT LOW" : "HEAT OK");
+  }
+}
+
+void pollThermostatConfigFromFirestore() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  if (!ensureValidToken()) return;
+
+  std::unique_ptr<BearSSL::WiFiClientSecure> client(new BearSSL::WiFiClientSecure);
+  client->setInsecure();
+  client->setBufferSizes(2048, 512);
+
+  HTTPClient https;
+  String url = String("https://firestore.googleapis.com/v1/")
+    + buildBaseDocsPath()
+    + "/devices/"
+    + DEVICE_ID
+    + "?mask.fieldPaths=thermostat";
+
+  if (!https.begin(*client, url)) return;
+  https.addHeader("Authorization", "Bearer " + idToken);
+
+  int httpCode = https.GET();
+  if (httpCode == HTTP_CODE_OK) {
+    String payload = https.getString();
+    JsonDocument doc;
+    if (!deserializeJson(doc, payload)) {
+      JsonObject tf = doc["fields"]["thermostat"]["mapValue"]["fields"];
+      if (!tf.isNull()) {
+        ThermostatStore nextCfg = thermoCfg;
+        nextCfg.enabled = (tf["enabled"]["booleanValue"] | false) ? 1 : 0;
+        nextCfg.mode = parseThermoMode(tf["mode"]["stringValue"] | "OFF");
+        strncpy(nextCfg.fanPinKey, tf["fanPinKey"]["stringValue"] | "D8", 3);
+        nextCfg.fanPinKey[3] = '\\0';
+        strncpy(nextCfg.heaterPinKey, tf["heaterPinKey"]["stringValue"] | "D7", 3);
+        nextCfg.heaterPinKey[3] = '\\0';
+        nextCfg.coolOnC = readFsNumber(tf["coolOnC"]);
+        nextCfg.coolOffC = readFsNumber(tf["coolOffC"]);
+        nextCfg.heatOnC = readFsNumber(tf["heatOnC"]);
+        nextCfg.heatOffC = readFsNumber(tf["heatOffC"]);
+        nextCfg.minSwitchSec = (uint16_t)constrain((int)readFsNumber(tf["minSwitchSec"]), 0, 300);
+        nextCfg.maxTempAlarmC = readFsNumber(tf["maxTempAlarmC"]);
+        nextCfg.minTempAlarmC = readFsNumber(tf["minTempAlarmC"]);
+        nextCfg.failSafeOff = (tf["failSafeOff"]["booleanValue"] | true) ? 1 : 0;
+        nextCfg.humHighFanOn = (tf["humHighFanOn"]["booleanValue"] | false) ? 1 : 0;
+        nextCfg.humOnPct = (uint8_t)constrain((int)readFsNumber(tf["humOnPct"]), 10, 100);
+        nextCfg.humOffPct = (uint8_t)constrain((int)readFsNumber(tf["humOffPct"]), 0, 100);
+
+        if (memcmp(&nextCfg, &thermoCfg, sizeof(ThermostatStore)) != 0) {
+          thermoCfg = nextCfg;
+          saveThermoStore();
+          LOG_PRINTF("[THERMO] Synced from Cloud: enabled=%u mode=%s fan=%s(%.1f/%.1f) heat=%s(%.1f/%.1f)\\n",
+                     thermoCfg.enabled, thermoModeLabel(thermoCfg.mode),
+                     thermoCfg.fanPinKey, thermoCfg.coolOnC, thermoCfg.coolOffC,
+                     thermoCfg.heaterPinKey, thermoCfg.heatOnC, thermoCfg.heatOffC);
+        }
+      }
+    }
+  }
+  https.end();
+}
 ` : ''}
 
 void checkLocalSchedules() {
@@ -694,7 +973,8 @@ void setup() {
   // ปิดการใช้งาน Serial เพราะมีการเปิดใช้ขา RX (GPIO3) หรือ TX (GPIO1)
 #endif
   initAllPins();
-${dhtEnabled ? `  dht.begin();\n  LOG_PRINTLN("[DHT22] Started on ${selectedDhtKey} (GPIO${dhtGpio})");\n` : ''}  loadWiFiStore();
+  loadWiFiStore();
+${dhtEnabled ? `  dht.begin();\n  loadThermoStore();\n  LOG_PRINTLN("[DHT22] Started on ${selectedDhtKey} (GPIO${dhtGpio})");\n` : ''}
 
   // Triple-Reset Detector: กดปุ่ม RST 3 ครั้งติดกันเพื่อบังคับเข้าหน้าตั้งค่า Wi-Fi
   wifiCfg.bootCount++;
@@ -730,7 +1010,7 @@ void loop() {
     if (dnsServer) dnsServer->processNextRequest();
     if (webServer) webServer->handleClient();
     checkLocalSchedules();
-    // หากมี Wi-Fi เดิมบันทึกไว้และไม่มีมือถือเกาะอยู่ ให้ลองต่อใหม่อีกครั้งทุก 3 นาที
+${dhtEnabled ? `    pollDht22Sensor();\n    evaluateThermostat();\n` : ''}    // หากมี Wi-Fi เดิมบันทึกไว้และไม่มีมือถือเกาะอยู่ ให้ลองต่อใหม่อีกครั้งทุก 3 นาที
     if (strlen(wifiCfg.ssid) > 0 &&
         WiFi.softAPgetStationNum() == 0 &&
         millis() - portalStartMs >= 180000UL) {
@@ -757,12 +1037,12 @@ void loop() {
       }
     }
     checkLocalSchedules();
-    yield();
+${dhtEnabled ? `    pollDht22Sensor();\n    evaluateThermostat();\n` : ''}    yield();
     return;
   }
 
   unsigned long now = millis();
-${dhtEnabled ? `  pollDht22Sensor();\n` : ''}  if (now - lastPollMs >= POLL_INTERVAL_MS) {
+${dhtEnabled ? `  pollDht22Sensor();\n  evaluateThermostat();\n  if (now - lastThermoSyncMs >= THERMO_SYNC_INTERVAL_MS) {\n    lastThermoSyncMs = now;\n    pollThermostatConfigFromFirestore();\n  }\n` : ''}  if (now - lastPollMs >= POLL_INTERVAL_MS) {
     lastPollMs = now;
     pollPinStatesFromFirestore();
   }

@@ -35,6 +35,7 @@ interface Props {
   onDeleteScene: (sceneId: string) => Promise<void>;
   onSyncHeartbeat: () => Promise<void>;
   onOpenDhtSetup?: () => void;
+  onOpenThermostat?: () => void;
 }
 
 function SceneIcon({ type }: { type: LightingScene['presetType'] }) {
@@ -60,6 +61,7 @@ export function OverviewView({
   onDeleteScene,
   onSyncHeartbeat,
   onOpenDhtSetup,
+  onOpenThermostat,
 }: Props) {
   const [roomFilter, setRoomFilter] = useState<string>('ทั้งหมด');
   const [showDisabled, setShowDisabled] = useState<boolean>(false);
@@ -230,17 +232,42 @@ export function OverviewView({
               </p>
             </div>
           </div>
-          {onOpenDhtSetup && (
-            <button
-              type="button"
-              onClick={onOpenDhtSetup}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {device.dhtPinKey && device.dhtPinKey !== 'NONE'
-                ? 'ตั้งค่าขา / โค้ด'
-                : 'เปิดใช้งาน DHT22'}
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {device.dhtPinKey && device.dhtPinKey !== 'NONE' && device.thermostat && (
+              <span
+                className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md ${
+                  device.thermostat.enabled && device.thermostat.mode !== 'OFF'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
+                {device.thermostat.enabled && device.thermostat.mode !== 'OFF'
+                  ? device.thermostat.mode
+                  : 'ปิดอัตโนมัติ'}
+              </span>
+            )}
+            {device.dhtPinKey && device.dhtPinKey !== 'NONE' && onOpenThermostat ? (
+              <button
+                type="button"
+                onClick={onOpenThermostat}
+                className="text-xs font-medium text-amber-700 hover:text-amber-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                ควบคุมอุณหภูมิ
+              </button>
+            ) : (
+              onOpenDhtSetup && (
+                <button
+                  type="button"
+                  onClick={onOpenDhtSetup}
+                  className="text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {device.dhtPinKey && device.dhtPinKey !== 'NONE'
+                    ? 'ตั้งค่าขา / โค้ด'
+                    : 'เปิดใช้งาน DHT22'}
+                </button>
+              )
+            )}
+          </div>
         </div>
       </section>
 

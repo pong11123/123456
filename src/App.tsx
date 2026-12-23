@@ -11,6 +11,7 @@ import {
   LogOut,
   Menu,
   X,
+  Thermometer,
 } from 'lucide-react';
 import {
   auth,
@@ -30,6 +31,7 @@ import {
   createDeviceWithAllPins,
   updateDeviceInfo,
   updateDeviceDhtPin,
+  saveThermostatConfig,
   simulateDeviceHeartbeat,
   deleteDeviceCascade,
   togglePinState,
@@ -58,6 +60,7 @@ import {
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SignInScreen } from './components/SignInScreen';
 import { OverviewView } from './components/OverviewView';
+import { ThermostatView } from './components/ThermostatView';
 import { PinsTableView } from './components/PinsTableView';
 import { SchedulesView } from './components/SchedulesView';
 import { HistoryView } from './components/HistoryView';
@@ -76,6 +79,7 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutGrid;
 }> = [
   { id: 'dashboard', label: 'แผงควบคุมไฟ', icon: LayoutGrid },
+  { id: 'thermostat', label: 'ควบคุมอุณหภูมิ', icon: Thermometer },
   { id: 'pins', label: 'ขา GPIO ทั้งหมด', icon: Cpu },
   { id: 'schedules', label: 'ตั้งเวลาอัตโนมัติ', icon: Clock },
   { id: 'history', label: 'ประวัติย้อนหลัง', icon: History },
@@ -596,6 +600,24 @@ function WorkspaceApp() {
                     showToast('อัปเดตค่า Wi-Fi และเซนเซอร์ A0 แล้ว');
                   }}
                   onOpenDhtSetup={() => {
+                    setFirmwareSubTab('arduino');
+                    setActiveTab('firmware');
+                  }}
+                  onOpenThermostat={() => setActiveTab('thermostat')}
+                />
+              )}
+
+              {activeTab === 'thermostat' && (
+                <ThermostatView
+                  device={activeDevice}
+                  pins={pins}
+                  logs={logs}
+                  onSaveConfig={async (cfg) => {
+                    if (!uid) return;
+                    await saveThermostatConfig(uid, activeDevice.id, cfg);
+                    showToast('บันทึกการตั้งค่าควบคุมอุณหภูมิแล้ว');
+                  }}
+                  onOpenFirmware={() => {
                     setFirmwareSubTab('arduino');
                     setActiveTab('firmware');
                   }}

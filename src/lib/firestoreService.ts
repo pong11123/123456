@@ -32,6 +32,7 @@ import {
   BootState,
   SchedulePinKey,
   ScheduleRule,
+  ThermostatConfig,
   UserProfile,
 } from '../types';
 import { ESP8266_PIN_SPECS } from './esp8266Pins';
@@ -326,6 +327,57 @@ export async function updateDeviceDhtPin(
       }
     }
 
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveThermostatConfig(
+  uid: string,
+  deviceId: string,
+  cfg: ThermostatConfig
+): Promise<void> {
+  const path = `devices/${deviceId}`;
+  const clamp = (v: number, min: number, max: number) =>
+    Math.round(Math.max(min, Math.min(max, Number(v) || 0)) * 10) / 10;
+
+  const clean: ThermostatConfig = {
+    enabled: Boolean(cfg.enabled),
+    mode: cfg.mode,
+    fanPinKey: cfg.fanPinKey,
+    heaterPinKey: cfg.heaterPinKey,
+    coolOnC: clamp(cfg.coolOnC, -10, 70),
+    coolOffC: clamp(cfg.coolOffC, -10, 70),
+    heatOnC: clamp(cfg.heatOnC, -10, 70),
+    heatOffC: clamp(cfg.heatOffC, -10, 70),
+    minSwitchSec: Math.round(Math.max(0, Math.min(300, Number(cfg.minSwitchSec) || 0))),
+    maxTempAlarmC: clamp(cfg.maxTempAlarmC, 0, 80),
+    minTempAlarmC: clamp(cfg.minTempAlarmC, -40, 60),
+    failSafeOff: Boolean(cfg.failSafeOff),
+    humHighFanOn: Boolean(cfg.humHighFanOn),
+    humOnPct: Math.round(Math.max(10, Math.min(100, Number(cfg.humOnPct) || 75))),
+    humOffPct: Math.round(Math.max(0, Math.min(100, Number(cfg.humOffPct) || 65))),
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'devices', deviceId), {
+      thermostat: clean,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'devices', deviceId, 'logs', makeDocId('log')), {
+      ownerId: uid,
+      deviceId,
+      pinKey: clean.mode === 'HEAT' ? clean.heaterPinKey : clean.fanPinKey,
+      pinName: 'ควบคุมอุณหภูมิอัตโนมัติ',
+      action: 'CONFIG',
+      source: 'web',
+      previousValue: '-',
+      newValue: clean.enabled ? clean.mode : 'OFF',
+      note: `บันทึก Thermostat: ${clean.enabled ? clean.mode : 'ปิด'} · พัดลม ${clean.fanPinKey}(≥${clean.coolOnC}°C) · ฮีตเตอร์ ${clean.heaterPinKey}(≤${clean.heatOnC}°C)`.slice(0, 160),
+      createdAt: serverTimestamp(),
+    });
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

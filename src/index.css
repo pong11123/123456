@@ -198,8 +198,20 @@ html[data-mode="dark"] .bg-sky-50 {
   background-color: rgba(14, 165, 233, 0.16);
 }
 
+html[data-mode="dark"] .border-sky-300 {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
 html[data-mode="dark"] .text-sky-600 {
   color: #38bdf8;
+}
+
+html[data-mode="dark"] .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+
+html[data-mode="dark"] .border-emerald-200 {
+  border-color: rgba(52, 211, 153, 0.4);
 }
 
 html[data-mode="dark"] .text-emerald-700 {

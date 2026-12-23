@@ -61,6 +61,37 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidThermostat(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll([
+          'enabled', 'mode', 'fanPinKey', 'heaterPinKey',
+          'coolOnC', 'coolOffC', 'heatOnC', 'heatOffC',
+          'minSwitchSec', 'maxTempAlarmC', 'minTempAlarmC',
+          'failSafeOff', 'humHighFanOn', 'humOnPct', 'humOffPct'
+        ])
+        && cfg.keys().hasOnly([
+          'enabled', 'mode', 'fanPinKey', 'heaterPinKey',
+          'coolOnC', 'coolOffC', 'heatOnC', 'heatOffC',
+          'minSwitchSec', 'maxTempAlarmC', 'minTempAlarmC',
+          'failSafeOff', 'humHighFanOn', 'humOnPct', 'humOffPct'
+        ])
+        && cfg.enabled is bool
+        && cfg.mode in ['OFF', 'COOL', 'HEAT', 'AUTO']
+        && cfg.fanPinKey in ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX']
+        && cfg.heaterPinKey in ['D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX']
+        && isNumRange(cfg.coolOnC, -10, 70)
+        && isNumRange(cfg.coolOffC, -10, 70)
+        && isNumRange(cfg.heatOnC, -10, 70)
+        && isNumRange(cfg.heatOffC, -10, 70)
+        && isNumRange(cfg.minSwitchSec, 0, 300)
+        && isNumRange(cfg.maxTempAlarmC, 0, 80)
+        && isNumRange(cfg.minTempAlarmC, -40, 60)
+        && cfg.failSafeOff is bool
+        && cfg.humHighFanOn is bool
+        && isNumRange(cfg.humOnPct, 10, 100)
+        && isNumRange(cfg.humOffPct, 0, 100);
+    }
+
     function isValidDevice(data) {
       return data.keys().hasAll([
           'ownerId', 'name', 'location', 'boardType', 'ipAddress',
@@ -70,7 +101,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'name', 'location', 'boardType', 'ipAddress',
           'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue',
-          'temperatureC', 'humidityPct', 'dhtPinKey',
+          'temperatureC', 'humidityPct', 'dhtPinKey', 'thermostat',
           'notes', 'createdAt', 'updatedAt', 'lastSeenAt'
         ])
         && data.ownerId == request.auth.uid
@@ -86,6 +117,7 @@ service cloud.firestore {
         && (!('temperatureC' in data) || isNumRange(data.temperatureC, -40, 80))
         && (!('humidityPct' in data) || isNumRange(data.humidityPct, 0, 100))
         && (!('dhtPinKey' in data) || data.dhtPinKey in ['NONE', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8'])
+        && (!('thermostat' in data) || isValidThermostat(data.thermostat))
         && isStr(data.notes, 0, 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -249,6 +281,8 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'boardType', 'notes', 'updatedAt'])
           // Action: Update DHT22 sensor pin assignment
           || incoming().diff(existing()).affectedKeys().hasOnly(['dhtPinKey', 'updatedAt'])
+          // Action: Update autonomous thermostat configuration
+          || incoming().diff(existing()).affectedKeys().hasOnly(['thermostat', 'updatedAt'])
           // Action: Simulate/Sync telemetry heartbeat (including optional DHT22 readings)
           || incoming().diff(existing()).affectedKeys().hasOnly(['ipAddress', 'wifiRssi', 'firmwareVersion', 'isOnline', 'adcValue', 'temperatureC', 'humidityPct', 'lastSeenAt', 'updatedAt'])
         );
